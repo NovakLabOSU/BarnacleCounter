@@ -49,6 +49,24 @@ uvicorn code.app.main:app --reload
 
 Open <http://localhost:8000> in your browser. The database and a default `data/settings.json` are created automatically on first launch.
 
+## Image verification and model improvement (active learning/fine-tuning)
+
+After detection runs on a plate, the image moves to the Review page, where you can confirm or correct the results before the image is counted as reviewed.
+
+When the YOLO detector and the species classifier disagree on a barnacle's species, that barnacle is flagged as species-uncertain and queued in a confirmation panel. You then step through each one — shown as a zoomed crop with surrounding context — and click the correct species or mark it uncountable. The "Mark as Reviewed" button stays locked until every flagged barnacle is resolved.
+
+On the full-resolution image the reviewer can also add barnacles the detector missed, delete false detections, change species assignments, and drag centroids to better positions. All edits are written to an audit log.
+
+A second reviewer can enable blind review mode, which hides all existing predictions so they can annotate from scratch independently. The reviewer's ID is recorded per annotation, making later comparison between reviewers straightforward.
+
+For each plate, a grid of every detected barnacle crop is saved to `data/species_classifier_diagnostics/readable_with_dots/`. Scanning this contact sheet is a quick way to spot systematic misclassification patterns across a whole plate at a glance.
+
+Once enough plates have been marked reviewed (default: 10, set by `active_learning.min_reviewed_images`), the Training page unlocks a "Start retraining" button. After retraining, a before/after metrics table lets the researcher compare the new model against the previous one. If the new model performs better, its weights become active immediately without a server restart. This detect → review → retrain cycle is how the model improves progressively as more plate images are added to the database.
+
+## Re-training
+
+From the Training page, trigger a YOLOv8-seg fine-tuning run on all reviewed plates in the database. Retraining requires at least 10 reviewed images (configurable via `active_learning.min_reviewed_images`). Updated weights are saved to `models/yolo/` and the app reloads them without a server restart. Training runs on the same hardware device used for inference (MPS or CUDA).
+
 ## Project layout
 
 ```text
@@ -76,7 +94,6 @@ BarnacleCounter/
 ├── docs/            # MkDocs documentation source
 └── claude/          # Architecture notes and implementation plans
 ```
-
 ## Key settings
 
 All runtime parameters are stored in `data/settings.json` and editable from the Settings page in the UI. Important fields:
@@ -103,6 +120,4 @@ Three export formats are available from the Export page:
 - **Per-barnacle CSV** — one row per individual with x\_mm, y\_mm, area\_mm2, equivalent\_diameter\_mm, and species; formatted for direct import into R
 - **Annotated image ZIP** — plate photos with detection overlays drawn
 
-## Training
-
-From the Training page, trigger a YOLOv8-seg fine-tuning run on all reviewed plates in the database. Retraining requires at least 10 reviewed images (configurable via `active_learning.min_reviewed_images`). Updated weights are saved to `models/yolo/` and the app reloads them without a server restart. Training runs on the same hardware device used for inference (MPS or CUDA).
+---
