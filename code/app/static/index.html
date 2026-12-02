@@ -330,9 +330,6 @@
       <label>Plate width (mm)
         <input type="number" x-model.number="settings.plate.width_mm" class="num-input">
       </label>
-      <label>Plate height (mm)
-        <input type="number" x-model.number="settings.plate.height_mm" class="num-input">
-      </label>
       <label>Washer diameter (mm)
         <input type="number" x-model.number="settings.plate.washer_diameter_mm" class="num-input">
       </label>
@@ -689,9 +686,9 @@
 
   <div class="help-grid">
 
-    <!-- 1. Images Page -->
+    <!-- 1. Images -->
     <div class="help-card">
-      <h2>Images Page</h2>
+      <h2>Images</h2>
       <p>
         Shows all plate photographs with their status (Unprocessed, Annotated, Reviewed, Confirmed Zero)
         and barnacle counts. Use <strong>Upload Images</strong> to add new plate photos (JPEG). Click
@@ -700,9 +697,21 @@
       </p>
     </div>
 
-    <!-- 2. Review Page -->
+    <!-- 2. Annotate -->
     <div class="help-card">
-      <h2>Review Page</h2>
+      <h2>Annotate</h2>
+      <p>
+        Opens a plate image with no prior annotations for manual dot placement from scratch. Use this
+        to annotate images that have not yet been processed by the detector, or to create a clean
+        ground-truth annotation for validation. The same canvas controls and keyboard shortcuts as the
+        Review page apply. Annotations saved here are stored with source <code>manual</code> and are
+        never overwritten by detection runs.
+      </p>
+    </div>
+
+    <!-- 3. Review -->
+    <div class="help-card">
+      <h2>Review</h2>
       <h3>Canvas</h3>
       <p>
         The canvas shows the full plate with barnacle annotations as coloured dots: blue = White
@@ -716,13 +725,14 @@
       <p>
         Click the canvas to add a new annotation at that position (the currently selected species is
         used). Click an existing dot to select it, then use the species dropdown to reassign it or
-        press <kbd class="kbd">Backspace</kbd> to delete it.
+        press <kbd class="kbd">Backspace</kbd> to delete it. Drag a selected dot to reposition it.
       </p>
       <h3>Actions</h3>
       <ul>
         <li><strong>Run Detection</strong> — triggers the YOLO model to auto-detect barnacles on this image.</li>
         <li><strong>Mark Reviewed</strong> — marks the plate complete. All uncertain barnacles must be resolved first.</li>
         <li><strong>Confirmed Zero</strong> — records that this plate has zero barnacles (mutually exclusive with Mark Reviewed).</li>
+        <li><strong>Blind Review</strong> — hides existing annotations so a second reviewer can annotate independently; reviewer ID is recorded per dot.</li>
       </ul>
       <h3>Keyboard shortcuts</h3>
       <table class="help-table">
@@ -738,9 +748,35 @@
       </table>
     </div>
 
-    <!-- 3. Barnacle Classifications Page -->
+    <!-- 4. Export -->
     <div class="help-card">
-      <h2>Barnacle Classifications Page</h2>
+      <h2>Export</h2>
+      <ul>
+        <li>
+          <strong>Summary CSV</strong> — one row per plate with counts, densities, and areas by
+          species. Apply treatment, review status, and date range filters before downloading.
+        </li>
+        <li>
+          <strong>Per-Barnacle CSV</strong> — one row per individual with position in mm from the
+          top-left of the effective plate area, area, species, and model confidence. Formatted for
+          direct import into R.
+        </li>
+        <li>
+          <strong>Annotated Images ZIP</strong> — half-resolution PNG for each plate with coloured
+          barnacle overlays.
+        </li>
+        <li>
+          <strong>Stratified Subsample CSV</strong> — a reproducible random subsample stratified by
+          placement and treatment, useful for independent manual recounting.
+        </li>
+      </ul>
+      <p>Coordinates in the per-barnacle CSV are in mm from the top-left corner of the effective
+         plate area (after washer and edge exclusion).</p>
+    </div>
+
+    <!-- 5. Barnacles -->
+    <div class="help-card">
+      <h2>Barnacles</h2>
       <p>
         Shows a grid of crop images, one per annotated barnacle, centred on that individual with a
         crosshair marking it. Thousands of barnacles can be browsed and filtered by species, certainty,
@@ -750,32 +786,55 @@
       <h3>Sort options</h3>
       <ul>
         <li>
-          <strong>Uncertain first</strong> — sorts by the <code>species_uncertain</code> flag first
-          (all barnacles whose species is unresolved rise to the top), then by confidence within each
-          group. Use this to work through every unconfirmed individual systematically.
+          <strong>Uncertain first</strong> — barnacles whose species is unresolved rise to the top,
+          then sorted by confidence. Use this to work through every unconfirmed individual systematically.
         </li>
         <li>
-          <strong>Low confidence first</strong> — sorts purely by the numeric model confidence score,
-          lowest first, ignoring the uncertain flag. Use this to review marginal detections — barnacles
-          that were assigned a species automatically but with weak confidence. A barnacle can be
-          <code>uncertain=false</code> (species was auto-assigned) but still have a low confidence
-          score; "Uncertain first" will not surface it, but "Low confidence first" will.
+          <strong>Low confidence first</strong> — sorts by numeric model confidence score, lowest first,
+          regardless of the uncertain flag. Use this to review marginal auto-assigned detections.
         </li>
         <li>
-          <strong>Most recent first</strong> — shows barnacles in reverse order of database entry,
-          useful for reviewing recently added annotations.
+          <strong>Most recent first</strong> — reverse order of database entry; useful for reviewing
+          recently added annotations.
         </li>
       </ul>
     </div>
 
-    <!-- 4. Training Page -->
+    <!-- 6. Settings -->
     <div class="help-card">
-      <h2>Training Page</h2>
+      <h2>Settings</h2>
+      <p>
+        Configure plate dimensions, detection thresholds, and species definitions. Changes take effect
+        immediately on the next detection run; no server restart is required.
+      </p>
+      <h3>Plate &amp; Washer</h3>
+      <p>
+        Enter the physical plate width in mm and the washer outer diameter in mm. These are required
+        for the app to convert pixel coordinates and areas to millimetres. The edge exclusion margin
+        (default 0 mm) erodes the plate boundary inward before counting to exclude barnacles on the
+        plate rim.
+      </p>
+      <h3>Detection</h3>
+      <p>
+        Adjust the confidence threshold (lower = more detections, more false positives), minimum and
+        maximum barnacle area, and the maximum number of detections per image. The species uncertainty
+        threshold controls when the CNN classifier flags a detection for manual confirmation.
+      </p>
+      <h3>Species</h3>
+      <p>
+        Each species has a name and a display colour. The order here determines which keyboard key
+        (1, 2, …) selects that species on the canvas.
+      </p>
+    </div>
+
+    <!-- 7. Training -->
+    <div class="help-card">
+      <h2>Training</h2>
       <p>
         Shows training status, epoch count, and live validation metrics as training progresses.
         Click <strong>Re-train Model</strong> to start a new YOLOv8 training run using all reviewed
-        annotations. Training runs in the background and the page auto-refreshes. At least 3 reviewed
-        images are required before training is available.
+        annotations. Training runs in the background and the page auto-refreshes. At least 10 reviewed
+        images are required before training is available (configurable in Settings).
       </p>
       <h3>Metrics explained</h3>
       <table class="help-table">
@@ -801,32 +860,11 @@
           </tr>
         </tbody>
       </table>
-      <p>The learning curve plot shows mAP50 improving over epochs. Training artifacts (confusion
-         matrix, PR curve) appear below once a run completes.</p>
+      <p>The before/after comparison table shows how the new model compares to the previous one on
+         the same validation images.</p>
     </div>
 
-    <!-- 5. Export Page -->
-    <div class="help-card">
-      <h2>Export Page</h2>
-      <ul>
-        <li>
-          <strong>Summary CSV</strong> — one row per plate with counts, densities, and areas by
-          species. Apply treatment, review status, and date range filters before downloading.
-        </li>
-        <li>
-          <strong>Per-Barnacle CSV</strong> — one row per individual with position in mm from the
-          top-left of the effective plate area, area, species, and model confidence.
-        </li>
-        <li>
-          <strong>Annotated Images ZIP</strong> — half-resolution PNG for each plate with coloured
-          barnacle overlays.
-        </li>
-      </ul>
-      <p>Coordinates in the per-barnacle CSV are in mm from the top-left corner of the effective
-         plate area (after edge exclusion).</p>
-    </div>
-
-    <!-- 6. Keyboard Shortcuts -->
+    <!-- 8. Keyboard Shortcuts -->
     <div class="help-card">
       <h2>Keyboard Shortcuts</h2>
       <table class="help-table">
