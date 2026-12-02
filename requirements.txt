@@ -1,0 +1,46 @@
+# BarnacleCounter dependencies
+# Python 3.12+ required; install torch separately via scripts/setup.py (hardware-specific)
+
+# Web framework
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+aiofiles>=24.0
+
+# Database
+sqlalchemy>=2.0
+alembic>=1.13
+
+# Computer vision & image processing
+opencv-python-headless>=4.10
+numpy>=1.26
+pillow>=10.0
+scipy>=1.13
+scikit-learn>=1.5
+
+# Image tiling (for review UI tile server)
+pyvips>=2.2
+
+# OCR
+easyocr>=1.7
+
+# ML — detection (YOLOv8-seg); note AGPL-3.0 license
+ultralytics>=8.2
+
+# ML — segmentation (SAM2); install separately if pip index not available:
+#   pip install git+https://github.com/facebookresearch/sam2.git
+sam2>=1.0
+
+# Export
+pandas>=2.2
+openpyxl>=3.1
+
+# Mask R-CNN evaluation (COCO metrics)
+pycocotools>=2.0
+
+# Documentation
+mkdocs>=1.6
+mkdocs-material>=9.5
+
+# Utilities
+python-dotenv>=1.0

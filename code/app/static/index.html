@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BarnacleCounter</title>
+<script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+<link rel="stylesheet" href="/css/app.css?v=20261129a">
+</head>
+<body x-data="app()" x-init="init()">
+
+<nav class="navbar">
+  <span class="brand">BarnacleCounter</span>
+  <div class="nav-links">
+    <a href="#" @click.prevent="page='images'" :class="{active: page==='images'}">Images</a>
+    <a href="#" @click.prevent="page='annotate'" :class="{active: page==='annotate'}">Annotate</a>
+    <a href="#" @click.prevent="page='review'" :class="{active: page==='review'}" x-show="currentImage">Review</a>
+    <a href="#" @click.prevent="page='export'" :class="{active: page==='export'}">Export</a>
+    <a href="#" @click.prevent="page='barnacles'" :class="{active: page==='barnacles'}">Barnacles</a>
+    <a href="#" @click.prevent="page='settings'" :class="{active: page==='settings'}">Settings</a>
+    <a href="#" @click.prevent="page='training'" :class="{active: page==='training'}">Training</a>
+    <a href="#" @click.prevent="page='help'" :class="{active: page==='help'}">Help</a>
+  </div>
+</nav>
+
+<!-- ===== IMAGES PAGE ===== -->
+<main x-show="page==='images'" x-cloak
+      @dragover.prevent="dragOver=true"
+      @dragleave="dragOver=false"
+      @drop.prevent="dropFiles($event)"
+      :class="{'drag-active': dragOver}">
+  <div class="page-header">
+    <h1>Images</h1>
+    <div class="actions">
+      <input type="file" id="upload-input" accept=".jpg,.jpeg" multiple style="display:none"
+             @change="uploadFiles($event)">
+      <button class="btn btn-primary" @click="document.getElementById('upload-input').click()">
+        Upload Images
+      </button>
+      <select x-model="filterStatus" @change="loadImages()" class="filter-select">
+        <option value="">All statuses</option>
+        <option value="unprocessed">Unprocessed</option>
+        <option value="processed">Processed</option>
+        <option value="annotated">Annotated</option>
+        <option value="reviewed">Reviewed</option>
+        <option value="confirmed_zero">Confirmed Zero</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- Upload progress and queue -->
+  <div x-show="uploading || uploadQueue.length > 0" class="upload-progress">
+    <div x-show="uploading" class="upload-progress-msg">
+      <span class="spinner-inline"></span>
+      <span x-text="uploadMsg"></span>
+    </div>
+    <div x-show="uploadQueue.length > 0" class="upload-queue">
+      <template x-for="(item, idx) in uploadQueue" :key="idx">
+        <div class="upload-queue-item" :class="item.status">
+          <span class="upload-queue-icon">
+            <span x-show="item.status === 'uploading'" class="spinner-inline" style="width:12px;height:12px;border-width:2px"></span>
+            <span x-show="item.status === 'done'">&#10003;</span>
+            <span x-show="item.status === 'error'">&#10007;</span>
+            <span x-show="item.status === 'pending'" style="color:var(--text-muted)">&#183;</span>
+          </span>
+          <span class="upload-queue-name" x-text="item.filename"></span>
+          <span class="upload-queue-status"
+                x-text="item.status === 'error' ? 'error: ' + item.error : item.status"></span>
+        </div>
+      </template>
+    </div>
+  </div>
+
+  <!-- Upload warnings (quality / OCR issues detected at upload time) -->
+  <template x-for="warn in uploadWarnings" :key="warn">
+    <div class="upload-warn-item">&#9888; <span x-text="warn"></span></div>
+  </template>
+
+  <!-- Image grid -->
+  <div class="image-grid" x-show="!loading">
+    <template x-for="img in images" :key="img.id">
+      <div class="image-card" @click="openImage(img)">
+        <div class="card-thumb">
+          <img :src="`/api/images/${img.id}/overview.jpg?max_px=512`"
+               loading="lazy" class="thumb-img" alt="">
+          <span class="status-badge" :class="img.review_status" x-text="img.review_status.replace('_',' ')"></span>
+        </div>
+        <div class="card-info">
+          <strong x-text="img.plate_id || img.filename"></strong>
+          <span class="meta" x-text="img.treatment ? 'Treatment: ' + img.treatment : ''"></span>
+          <span class="meta counts">
+            <span x-text="img.annotation_count + ' barnacles'"></span>
+            <span x-show="img.uncertain_count > 0" class="uncertain-badge"
+                  x-text="img.uncertain_count + ' uncertain'"></span>
+          </span>
+        </div>
+      </div>
+    </template>
+    <div x-show="images.length === 0" class="empty-state">
+      No images found. Upload some JPEGs to get started.
+    </div>
+  </div>
+  <div x-show="loading" class="loading-spinner">Loading…</div>
+</main>
+
+<!-- ===== ANNOTATE PAGE ===== -->
+<main x-show="page==='annotate'" x-cloak x-effect="if (page === 'annotate') loadAnnotateImages()">
+  <div class="page-header">
+    <h1>Annotate</h1>
+    <span class="meta" x-text="annotateImages.length + ' images ready to annotate'"></span>
+  </div>
+
+  <!-- Image grid (reuses existing card structure; clicking opens Review) -->
+  <div class="image-grid" x-show="!loading">
+    <template x-for="img in annotateImages" :key="img.id">
+      <div class="image-card" @click="openImage(img)">
+        <div class="card-thumb">
+          <img :src="`/api/images/${img.id}/overview.jpg?max_px=512`"
+               loading="lazy" class="thumb-img" alt="">
+          <span class="status-badge" :class="img.review_status"
+                x-text="img.review_status.replace('_',' ')"></span>
+        </div>
+        <div class="card-info">
+          <strong x-text="img.plate_id || img.filename"></strong>
+          <span class="meta counts">
+            <span>0 barnacles — not yet annotated</span>
+          </span>
+        </div>
+      </div>
+    </template>
+    <div x-show="annotateImages.length === 0" class="empty-state">
+      No un-annotated images found. All images have been annotated or are awaiting upload.
+    </div>
+  </div>
+  <div x-show="loading" class="loading-spinner">Loading…</div>
+</main>
+
+<!-- ===== REVIEW PAGE ===== -->
+<main x-show="page==='review'" x-cloak>
+  <div class="review-header" x-show="currentImage">
+    <div class="review-title">
+      <span x-text="currentImage?.plate_id || currentImage?.filename"></span>
+      <span class="status-badge" :class="currentImage?.review_status"
+            x-text="currentImage?.review_status.replace('_',' ')"></span>
+      <!-- OCR mismatch warning -->
+      <span x-show="ocrResult?.mismatch" class="warn-badge"
+            :title="'OCR read: ' + ocrResult?.ocr_id + ' vs filename: ' + ocrResult?.filename_id">
+        ⚠ Label mismatch
+      </span>
+      <!-- Quality flag warning -->
+      <span x-show="qualityChecks && !qualityChecks.all_ok" class="warn-badge"
+            title="Image quality issues detected">
+        ⚠ Quality flag
+      </span>
+    </div>
+    <div class="review-stats">
+      <span x-text="annotations.length + ' barnacles'"></span>
+      <span x-show="uncertainAnnotations.length > 0" class="uncertain-badge"
+            x-text="uncertainAnnotations.length + ' need confirmation'"></span>
+      <span x-show="undoStack.length > 0" class="undo-badge"
+            title="Ctrl+Z / Cmd+Z to undo"
+            x-text="undoStack.length + ' undo'"></span>
+    </div>
+    <div class="review-actions">
+      <!-- Detection -->
+      <button class="btn btn-secondary"
+              :disabled="detectRunning"
+              @click="triggerDetection()"
+              :title="currentImage?.processing_status">
+        <span x-show="detectRunning" class="spinner-inline"></span>
+        <span x-show="!detectRunning">Run Detection</span>
+        <span x-show="detectRunning" x-text="detectMsg || 'Running…'"></span>
+      </button>
+
+      <select x-model="selectedSpecies" class="species-select">
+        <option value="">Select species to add</option>
+        <template x-for="sp in activeSpecies" :key="sp.id">
+          <option :value="sp.id" x-text="sp.name"></option>
+        </template>
+      </select>
+      <!-- Zoom controls — header placement avoids canvas event interference -->
+      <div class="zoom-btn-group">
+        <button class="zoom-btn" @click="zoomStep(1.25)" title="Zoom in (+)">+</button>
+        <button class="zoom-btn" @click="zoomReset()" title="Fit to window (0)">fit</button>
+        <button class="zoom-btn" @click="zoomStep(1/1.25)" title="Zoom out (−)">−</button>
+      </div>
+      <button class="btn btn-secondary" @click="page='images'">← Back</button>
+      <button class="btn" :class="blindMode ? 'btn-warning' : 'btn-secondary'"
+              @click="toggleBlindMode()"
+              :title="blindMode ? 'Exit blind review mode' : 'Enter blind review mode'">
+        <span x-text="blindMode ? 'Exit Blind Mode' : 'Blind Review'"></span>
+      </button>
+      <template x-if="uncertainAnnotations.length === 0">
+        <span style="display:contents">
+          <button class="btn btn-warning"
+                  :disabled="blindMode"
+                  :title="blindMode ? 'Deactivate blind mode to mark reviewed' : ''"
+                  @click="markReviewed()">Mark Reviewed</button>
+          <span x-show="blindMode" class="blind-note">Deactivate blind mode to mark reviewed</span>
+        </span>
+      </template>
+      <button class="btn btn-info" @click="markConfirmedZero()">Confirmed Zero</button>
+    </div>
+  </div>
+
+  <!-- Blind review banner -->
+  <div class="blind-mode-banner" x-show="blindMode">
+    Blind review active — existing annotations hidden.
+    Reviewing as: <strong x-text="blindReviewerId"></strong>
+  </div>
+
+  <!-- Uncertain confirmation panel -->
+  <div class="uncertain-panel" x-show="showUncertainPanel && currentUncertain">
+    <h3>Confirm species for barnacle #<span x-text="uncertainIdx + 1"></span>
+        of <span x-text="uncertainAnnotations.length"></span></h3>
+    <div class="uncertain-crop">
+      <img :src="currentUncertain ? `/api/annotations/${currentUncertain.id}/crop.jpg?size=200` : ''"
+           width="200" height="200" alt="barnacle crop" style="image-rendering:pixelated">
+    </div>
+    <div class="uncertain-choices">
+      <template x-for="sp in activeSpecies" :key="sp.id">
+        <button class="btn species-btn"
+                :style="`background: ${sp.display_color_hex}20; border-color: ${sp.display_color_hex}`"
+                @click="confirmSpecies(currentUncertain.id, sp.id)"
+                x-text="sp.name"></button>
+      </template>
+      <button class="btn btn-muted" @click="flagAnnotation(currentUncertain.id)">Exclude</button>
+      <button class="btn btn-secondary" @click="nextUncertain()">Skip</button>
+    </div>
+  </div>
+
+  <!-- Review canvas -->
+  <div class="canvas-container" x-show="currentImage">
+    <canvas id="review-canvas"
+            @click="canvasClick($event)"
+            @mousemove="canvasMouseMove($event)"
+            @wheel.prevent="canvasZoom($event)"
+            @mousedown="panStart($event)"
+            @mouseup="panEnd($event)"
+            @mouseleave="panEnd($event)">
+    </canvas>
+    <div class="canvas-info">
+      Drag/arrows=pan · +/−=zoom · 0=fit · Click=add/select · Backspace=delete · Space=next image · 1–9=species
+    </div>
+    <!-- Selected annotation actions -->
+    <div class="canvas-selection-bar" x-show="selectedAnnotation">
+      <span x-text="selectedAnnotation ? 'Selected barnacle #' + selectedAnnotation.id : ''"></span>
+      <select @change="changeSpecies(selectedAnnotation?.id, $event.target.value)"
+              class="species-select" style="padding:0.2rem 0.5rem">
+        <template x-for="sp in activeSpecies" :key="sp.id">
+          <option :value="sp.id" x-text="sp.name"
+                  :selected="sp.id === selectedAnnotation?.species_id"></option>
+        </template>
+      </select>
+      <button class="btn btn-muted" style="padding:0.2rem 0.6rem"
+              @click="deleteAnnotation(selectedAnnotation.id)">Delete</button>
+      <button class="btn btn-muted" style="padding:0.2rem 0.6rem"
+              @click="selectedAnnotation=null; drawCanvas()">×</button>
+    </div>
+  </div>
+</main>
+
+<!-- ===== EXPORT PAGE ===== -->
+<main x-show="page==='export'" x-cloak>
+  <div class="page-header">
+    <h1>Export</h1>
+  </div>
+  <div class="export-grid">
+    <div class="export-card">
+      <h3>Summary CSV</h3>
+      <p>One row per image with counts, densities, and areas by species.</p>
+      <div class="filter-row">
+        <select x-model="exportTreatment" class="filter-select">
+          <option value="">All treatments</option>
+          <option value="N">N (control)</option>
+          <option value="C">C (caged)</option>
+        </select>
+        <select x-model="exportStatus" class="filter-select">
+          <option value="">All statuses</option>
+          <option value="reviewed">Reviewed only</option>
+          <option value="annotated">Annotated</option>
+        </select>
+      </div>
+      <a :href="`/api/export/summary.csv?treatment=${exportTreatment}&status=${exportStatus}`"
+         class="btn btn-primary" download>Download summary.csv</a>
+    </div>
+
+    <div class="export-card">
+      <h3>Per-Barnacle CSV</h3>
+      <p>One row per individual: coordinates (px + mm), area, diameter, species.</p>
+      <a :href="`/api/export/per-barnacle.csv?treatment=${exportTreatment}&status=${exportStatus}`"
+         class="btn btn-primary" download>Download per-barnacle.csv</a>
+    </div>
+
+    <div class="export-card">
+      <h3>Annotated Images ZIP</h3>
+      <p>Half-resolution PNG for each image with coloured barnacle overlays.</p>
+      <a :href="`/api/export/annotated-images.zip?treatment=${exportTreatment}&status=${exportStatus}`"
+         class="btn btn-secondary">Download ZIP</a>
+    </div>
+
+    <div class="export-card">
+      <h3>Stratified Subsample CSV</h3>
+      <p>Reproducible stratified random sample (by placement, treatment, quality flag). Seed is fixed at 42.</p>
+      <div class="filter-row" style="align-items:center">
+        <label style="flex-direction:row;gap:0.5rem;align-items:center;color:var(--text)">
+          Fraction:
+          <input type="number" x-model.number="subsampleFraction"
+                 min="0.1" max="1.0" step="0.05"
+                 class="num-input" style="width:5rem">
+        </label>
+      </div>
+      <a :href="`/api/export/subsample.csv?fraction=${subsampleFraction}&treatment=${exportTreatment}&status=${exportStatus}`"
+         class="btn btn-primary" download
+         x-text="`Download stratified subsample (${Math.round(subsampleFraction * 100)}%)`"></a>
+    </div>
+  </div>
+</main>
+
+<!-- ===== SETTINGS PAGE ===== -->
+<main x-show="page==='settings'" x-cloak>
+  <div class="page-header">
+    <h1>Settings</h1>
+  </div>
+  <div class="settings-grid" x-show="settings">
+
+    <!-- Plate dimensions -->
+    <section class="settings-section">
+      <h2>Plate & Washer</h2>
+      <label>Plate width (mm)
+        <input type="number" x-model.number="settings.plate.width_mm" class="num-input">
+      </label>
+      <label>Plate height (mm)
+        <input type="number" x-model.number="settings.plate.height_mm" class="num-input">
+      </label>
+      <label>Washer diameter (mm)
+        <input type="number" x-model.number="settings.plate.washer_diameter_mm" class="num-input">
+      </label>
+      <label>Edge exclusion margin (mm)
+        <input type="number" x-model.number="settings.plate.edge_exclusion_margin_mm" class="num-input">
+      </label>
+    </section>
+
+    <!-- Detection thresholds -->
+    <section class="settings-section">
+      <h2>Detection</h2>
+      <label>Min barnacle area (mm²)
+        <input type="number" x-model.number="settings.detection.min_barnacle_area_mm2" class="num-input">
+      </label>
+      <label>Max barnacle area (mm²)
+        <input type="number" x-model.number="settings.detection.max_barnacle_area_mm2" class="num-input">
+      </label>
+      <label>Circularity threshold (0–1)
+        <input type="number" step="0.05" x-model.number="settings.detection.circularity_threshold" class="num-input">
+      </label>
+      <label>Confidence threshold (0–1)
+        <input type="number" step="0.05" x-model.number="settings.detection.confidence_threshold" class="num-input">
+      </label>
+      <label>Species uncertain threshold (0–1)
+        <input type="number" step="0.05" x-model.number="settings.detection.species_uncertain_threshold" class="num-input"
+               title="Detections with confidence below this value are flagged for species confirmation. Separate from confidence_threshold (which filters non-detections).">
+      </label>
+    </section>
+
+    <!-- Species -->
+    <section class="settings-section species-section">
+      <h2>Species</h2>
+      <template x-for="(sp, i) in settings.species" :key="sp.id">
+        <div class="species-row" :style="`border-left: 4px solid ${sp.display_color_hex}`">
+          <input type="text" x-model="sp.name" class="species-name-input" placeholder="Species name">
+          <input type="color" x-model="sp.display_color_hex" title="Display color">
+          <label class="toggle">
+            <input type="checkbox" x-model="sp.active">
+            <span>Active</span>
+          </label>
+        </div>
+      </template>
+    </section>
+
+    <div class="settings-actions">
+      <button class="btn btn-primary" @click="saveSettings()">Save Settings</button>
+      <a href="/api/settings/backup.zip" class="btn btn-secondary" download>Download Backup</a>
+      <label class="btn btn-muted">
+        Restore Backup
+        <input type="file" accept=".zip" style="display:none" @change="restoreBackup($event)">
+      </label>
+    </div>
+    <div x-show="settingsSaved" class="save-banner">Settings saved!</div>
+  </div>
+  <div x-show="!settings" class="loading-spinner">Loading settings…</div>
+</main>
+
+<!-- ===== BARNACLES PAGE ===== -->
+<main x-show="page==='barnacles'" x-cloak x-effect="if (page === 'barnacles') loadBarnacleGrid()">
+  <div class="page-header">
+    <h1>Barnacle Classifications</h1>
+    <span class="meta" x-text="barnacleGrid.total + ' total'"></span>
+  </div>
+
+  <!-- Filters -->
+  <div class="filter-bar">
+    <select x-model="barnacleFilter.species_id" @change="loadBarnacleGrid()" class="filter-select">
+      <option value="">All species</option>
+      <template x-for="sp in activeSpecies" :key="sp.id">
+        <option :value="sp.id" x-text="sp.name"></option>
+      </template>
+    </select>
+    <select x-model="barnacleFilter.uncertain" @change="loadBarnacleGrid()" class="filter-select">
+      <option value="">All certainty</option>
+      <option value="true">Uncertain only</option>
+      <option value="false">Certain only</option>
+    </select>
+    <select x-model="barnacleFilter.image_id" @change="loadBarnacleGrid()" class="filter-select">
+      <option value="">All images</option>
+      <template x-for="img in images" :key="img.id">
+        <option :value="img.id" x-text="img.plate_id || img.filename"></option>
+      </template>
+    </select>
+    <select x-model="barnacleSort" @change="barnacleGridOffset=0; loadBarnacleGrid()" class="filter-select">
+      <option value="uncertain_first">Uncertain first</option>
+      <option value="confidence_asc">Low confidence first</option>
+      <option value="id_desc">Most recent first</option>
+    </select>
+    <button class="btn btn-secondary" @click="barnacleGridOffset=0; barnacleFilter={species_id:'',uncertain:'',image_id:''}; barnacleSort='uncertain_first'; loadBarnacleGrid()">Reset</button>
+  </div>
+
+  <!-- Crop grid -->
+  <div class="barnacle-grid" x-show="!barnacleGridLoading">
+    <template x-for="ann in barnacleGrid.items" :key="ann.id">
+      <div class="barnacle-cell"
+           :class="{uncertain: ann.species_uncertain, confirmed: ann.reviewer_confirmed}"
+           @click="selectBarnacle(ann)">
+        <img :src="`/api/annotations/${ann.id}/crop.jpg`"
+             loading="lazy" class="barnacle-crop" alt="">
+        <div class="barnacle-label">
+          <span class="barnacle-species"
+                :style="`color: ${speciesColor(ann.species_id)}`"
+                x-text="speciesName(ann.species_id)"></span>
+          <span x-show="ann.species_uncertain" class="barnacle-flag">?</span>
+          <span x-show="ann.reviewer_confirmed" class="barnacle-flag confirmed-flag">✓</span>
+          <span class="barnacle-plate" x-text="ann.plate_id"></span>
+        </div>
+      </div>
+    </template>
+    <div x-show="barnacleGrid.items?.length === 0" class="empty-state">
+      No barnacles match the current filters.
+    </div>
+  </div>
+  <div x-show="barnacleGridLoading" class="loading-spinner">Loading…</div>
+
+  <!-- Pagination -->
+  <div class="pagination" x-show="barnacleGrid.total > barnacleGrid.limit">
+    <button class="btn btn-secondary"
+            :disabled="barnacleGridOffset === 0"
+            @click="barnacleGridOffset = Math.max(0, barnacleGridOffset - barnacleGrid.limit); loadBarnacleGrid()">
+      ← Prev
+    </button>
+    <span class="meta"
+          x-text="`${barnacleGridOffset + 1}–${Math.min(barnacleGridOffset + (barnacleGrid.limit || 100), barnacleGrid.total)} of ${barnacleGrid.total}`">
+    </span>
+    <button class="btn btn-secondary"
+            :disabled="barnacleGridOffset + (barnacleGrid.limit || 100) >= barnacleGrid.total"
+            @click="barnacleGridOffset += barnacleGrid.limit; loadBarnacleGrid()">
+      Next →
+    </button>
+  </div>
+
+  <!-- Quick-correct panel -->
+  <div class="barnacle-correct-panel" x-show="selectedBarnacle" @click.self="selectedBarnacle=null">
+    <div class="barnacle-correct-inner" x-show="selectedBarnacle">
+      <img :src="selectedBarnacle ? `/api/annotations/${selectedBarnacle.id}/crop.jpg?size=300` : ''"
+           class="barnacle-crop-large" alt="">
+      <div class="barnacle-correct-info">
+        <strong x-text="selectedBarnacle?.plate_id"></strong>
+        <span class="meta" x-text="'Area: ' + (selectedBarnacle?.area_px2?.toFixed(0) ?? '—') + ' px²'"></span>
+        <span class="meta" x-text="'Conf: ' + (selectedBarnacle?.confidence?.toFixed(2) ?? '—')"></span>
+      </div>
+      <div class="barnacle-correct-choices">
+        <p style="color:var(--text-muted);font-size:0.85rem;margin-bottom:0.5rem">Set species:</p>
+        <template x-for="sp in activeSpecies" :key="sp.id">
+          <button class="btn species-btn"
+                  :style="`border-color:${sp.display_color_hex};background:${sp.display_color_hex}20`"
+                  :class="{active: selectedBarnacle?.species_id === sp.id}"
+                  @click="setBarnacleSpecies(selectedBarnacle.id, sp.id)"
+                  x-text="sp.name"></button>
+        </template>
+        <button class="btn btn-muted" style="margin-top:0.5rem"
+                @click="selectedBarnacle=null">Close</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- ===== TRAINING PAGE ===== -->
+<main x-show="page==='training'" x-cloak x-effect="if (page === 'training') loadTrainStatus()">
+  <div class="page-header">
+    <h1>Training</h1>
+    <button class="btn btn-primary"
+            :disabled="trainStatus.training_running || trainStatus.reviewed_images < 3"
+            @click="startTraining()">
+      <span x-show="trainStatus.training_running">Training…</span>
+      <span x-show="!trainStatus.training_running">Re-train Model</span>
+    </button>
+  </div>
+
+  <div class="train-status-grid" x-show="trainStatus">
+
+    <div class="stat-card">
+      <div class="stat-value" x-text="trainStatus.reviewed_images ?? '—'"></div>
+      <div class="stat-label">Reviewed images</div>
+    </div>
+
+    <div class="stat-card" :class="trainStatus.model_exists ? 'good' : 'warn'">
+      <div class="stat-value" x-text="trainStatus.model_exists ? 'Ready' : 'Not trained'"></div>
+      <div class="stat-label">YOLO model</div>
+    </div>
+
+    <div class="stat-card" x-show="trainMetrics?.epochs_completed">
+      <div class="stat-value" x-text="(trainMetrics?.epochs_completed ?? '—') + '/150'"></div>
+      <div class="stat-label">Epochs completed</div>
+    </div>
+
+    <div class="stat-card" x-show="trainMetrics?.live_metrics?.mAP50_seg">
+      <div class="stat-value" x-text="trainMetrics?.live_metrics?.mAP50_seg?.toFixed(3)"></div>
+      <div class="stat-label">mAP50 (seg)</div>
+    </div>
+
+    <div class="stat-card" x-show="trainStatus.last_trained_at">
+      <div class="stat-value"
+           x-text="trainStatus.last_trained_at ? new Date(trainStatus.last_trained_at).toLocaleDateString() : '—'">
+      </div>
+      <div class="stat-label">Last trained</div>
+    </div>
+  </div>
+
+  <!-- Training running indicator -->
+  <div x-show="trainStatus.training_running" class="training-running-banner">
+    <div class="spinner" style="flex-shrink:0"></div>
+    <div style="flex:1;min-width:0">
+      <div>Training in progress — this may take several hours. You can close this page; training continues in the background.</div>
+      <!-- Epoch progress bar -->
+      <div x-show="trainProgress && trainProgress.current_epoch > 0" style="margin-top:0.75rem">
+        <div style="display:flex;justify-content:space-between;font-size:0.85rem;margin-bottom:0.3rem;gap:1rem;flex-wrap:wrap">
+          <span>Epoch <span x-text="trainProgress?.current_epoch"></span> / <span x-text="trainProgress?.total_epochs ?? '?'"></span></span>
+          <span x-show="trainProgress?.train_loss != null">Train loss: <span x-text="trainProgress?.train_loss?.toFixed(4)"></span></span>
+          <span x-show="trainProgress?.val_loss != null">Val loss: <span x-text="trainProgress?.val_loss?.toFixed(4)"></span></span>
+        </div>
+        <div style="background:rgba(255,255,255,0.15);border-radius:4px;height:8px;overflow:hidden">
+          <div style="background:#0072b2;height:100%;border-radius:4px;transition:width 0.5s ease"
+               :style="`width:${trainProgress?.total_epochs ? Math.round((trainProgress.current_epoch / trainProgress.total_epochs) * 100) : 0}%`">
+          </div>
+        </div>
+        <div style="font-size:0.8rem;color:rgba(255,255,255,0.7);margin-top:0.25rem"
+             x-text="trainProgress?.total_epochs ? Math.round((trainProgress.current_epoch / trainProgress.total_epochs) * 100) + '% complete' : ''">
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live training metrics from results.csv -->
+  <div x-show="trainMetrics?.live_metrics" class="metrics-section">
+    <h2>Latest Validation Metrics
+      <span x-show="trainStatus.training_running" style="font-size:0.8rem; color:var(--warning)">
+        (live — epoch <span x-text="trainMetrics?.live_metrics?.epoch"></span>/150)
+      </span>
+    </h2>
+    <table class="metrics-table">
+      <thead>
+        <tr><th>Metric</th><th>Value</th><th>What it means</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>mAP50 (box)</td>
+          <td x-text="trainMetrics?.live_metrics?.mAP50_box?.toFixed(3)"></td>
+          <td class="metric-desc">Detection accuracy at 50% bounding-box overlap. Measures how well the model locates barnacles regardless of species.</td>
+        </tr>
+        <tr>
+          <td>mAP50 (seg)</td>
+          <td x-text="trainMetrics?.live_metrics?.mAP50_seg?.toFixed(3)"></td>
+          <td class="metric-desc">Same as above but for the segmentation mask — a stricter test of how precisely the barnacle outline is traced. <strong>Primary quality indicator.</strong></td>
+        </tr>
+        <tr>
+          <td>mAP50-95 (seg)</td>
+          <td x-text="trainMetrics?.live_metrics?.mAP50_95_seg?.toFixed(3)"></td>
+          <td class="metric-desc">mAP averaged across overlap thresholds from 50% to 95%. Penalises imprecise masks more heavily; expect this to be lower.</td>
+        </tr>
+        <tr>
+          <td>Precision</td>
+          <td x-text="trainMetrics?.live_metrics?.precision?.toFixed(3)"></td>
+          <td class="metric-desc">Of all barnacles the model detected, the fraction that were real. Low precision = too many false positives (non-barnacles counted).</td>
+        </tr>
+        <tr>
+          <td>Recall</td>
+          <td x-text="trainMetrics?.live_metrics?.recall?.toFixed(3)"></td>
+          <td class="metric-desc">Of all real barnacles in the image, the fraction the model found. Low recall = barnacles being missed (undercounting).</td>
+        </tr>
+        <tr>
+          <td>Val seg loss</td>
+          <td x-text="trainMetrics?.live_metrics?.val_seg_loss?.toFixed(4)"></td>
+          <td class="metric-desc">Internal training loss on held-out validation images. Should decrease as training progresses; rising loss indicates overfitting.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="metric-note">All metrics are on held-out validation tiles not used during training. Values range 0–1; higher is better for mAP/precision/recall, lower is better for loss. Target: mAP50 (seg) ≥ 0.80 for reliable automated counting.</p>
+  </div>
+
+  <!-- Before / After model comparison -->
+  <div x-show="beforeAfterRows.length > 0" class="metrics-section">
+    <h2>Before / After Comparison</h2>
+    <p class="metric-note" style="margin-bottom:0.75rem">Comparison with the previous training run's best epoch. &#8593; = improvement (green), &#8595; = regression (red).</p>
+    <table class="metrics-table">
+      <thead>
+        <tr><th>Metric</th><th>Before</th><th>After</th><th>Change</th></tr>
+      </thead>
+      <tbody>
+        <template x-for="row in beforeAfterRows" :key="row.label">
+          <tr>
+            <td x-text="row.label"></td>
+            <td x-text="row.before != null ? row.before.toFixed(3) : '—'"></td>
+            <td x-text="row.after  != null ? row.after.toFixed(3)  : '—'"></td>
+            <td>
+              <span x-show="row.before != null && row.after != null"
+                    :style="(row.after - row.before) >= 0 ? 'color:#2ecc71;font-weight:600' : 'color:#e74c3c;font-weight:600'"
+                    x-text="(row.after - row.before) >= 0
+                              ? '↑ +' + (row.after - row.before).toFixed(3)
+                              : '↓ ' + (row.after - row.before).toFixed(3)">
+              </span>
+              <span x-show="row.before == null || row.after == null">—</span>
+            </td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+  <div x-show="trainMetrics?.live_metrics && !trainMetricsBefore" class="metric-note" style="margin-top:0.5rem">
+    No previous model to compare — this appears to be the first training run.
+  </div>
+
+  <!-- Epoch learning-curve SVG -->
+  <div x-show="trainMetrics?.epochs_completed > 0" class="artifact-section">
+    <h2>Learning Curve</h2>
+    <img src="/api/train/epoch-plot.svg" class="artifact-img epoch-plot"
+         alt="mAP50 vs epoch" @error="$el.style.display='none'">
+  </div>
+
+  <!-- YOLO artifact images (confusion matrix, PR curve) -->
+  <div x-show="trainArtifacts.length > 0" class="artifact-section">
+    <h2>Training Artifacts</h2>
+    <div class="artifact-grid">
+      <template x-for="name in trainArtifacts" :key="name">
+        <div class="artifact-card">
+          <div class="artifact-title" x-text="name.replace(/_/g,' ').replace('.png','').replace('.jpg','')"></div>
+          <img :src="`/api/train/artifacts/${name}`" class="artifact-img" :alt="name"
+               @click="openArtifact(`/api/train/artifacts/${name}`)">
+        </div>
+      </template>
+    </div>
+  </div>
+
+  <!-- Zoomed artifact overlay: scroll=zoom, drag=pan, click background or Esc=close -->
+  <div class="artifact-zoom-overlay" x-show="artifactZoom"
+       @click.self="closeArtifact()"
+       @wheel.prevent="artifactWheel($event)"
+       @mousedown="artifactDragStart($event)"
+       @mousemove.window="artifactDragMove($event)"
+       @mouseup.window="artifactDragEnd()">
+    <button class="artifact-zoom-close" @click="closeArtifact()" title="Close (Esc)">✕</button>
+    <img :src="artifactZoom" class="artifact-zoom-img" alt="" draggable="false"
+         :style="`transform:translate(${artifactTransX}px,${artifactTransY}px) scale(${artifactScale})`">
+  </div>
+
+  <div x-show="!trainStatus.model_exists && !trainStatus.training_running" class="empty-state">
+    No trained model yet. Review at least 3 images, then click Re-train Model.
+  </div>
+</main>
+
+<!-- ===== HELP PAGE ===== -->
+<main x-show="page==='help'" x-cloak>
+  <div class="page-header">
+    <h1>Help</h1>
+  </div>
+
+  <p class="help-lead">
+    BarnacleCounter is a locally-hosted tool for detecting, counting, and measuring barnacles from
+    high-resolution photographs of settling plates. It uses a YOLOv8 segmentation model trained on
+    your annotated images. Active learning lets you refine the model over time by correcting detections
+    and retraining on the reviewed data.
+  </p>
+
+  <div class="help-grid">
+
+    <!-- 1. Images Page -->
+    <div class="help-card">
+      <h2>Images Page</h2>
+      <p>
+        Shows all plate photographs with their status (Unprocessed, Annotated, Reviewed, Confirmed Zero)
+        and barnacle counts. Use <strong>Upload Images</strong> to add new plate photos (JPEG). Click
+        any image card to open it in the Review page. Filter by status using the dropdown to focus on
+        plates that still need attention.
+      </p>
+    </div>
+
+    <!-- 2. Review Page -->
+    <div class="help-card">
+      <h2>Review Page</h2>
+      <h3>Canvas</h3>
+      <p>
+        The canvas shows the full plate with barnacle annotations as coloured dots: blue = White
+        barnacle, orange = Dark barnacle, yellow = uncertain species. Use the <strong>+/−/fit</strong>
+        buttons in the header or <kbd class="kbd">+</kbd>/<kbd class="kbd">−</kbd>/<kbd class="kbd">0</kbd>
+        keys to zoom; drag or use the arrow keys to pan.
+        OCR reads the plate label from the image and flags a mismatch if it does not match the filename.
+        A <strong>⚠ Quality flag</strong> badge appears if blur or exposure issues are detected.
+      </p>
+      <h3>Adding and editing annotations</h3>
+      <p>
+        Click the canvas to add a new annotation at that position (the currently selected species is
+        used). Click an existing dot to select it, then use the species dropdown to reassign it or
+        press <kbd class="kbd">Backspace</kbd> to delete it.
+      </p>
+      <h3>Actions</h3>
+      <ul>
+        <li><strong>Run Detection</strong> — triggers the YOLO model to auto-detect barnacles on this image.</li>
+        <li><strong>Mark Reviewed</strong> — marks the plate complete. All uncertain barnacles must be resolved first.</li>
+        <li><strong>Confirmed Zero</strong> — records that this plate has zero barnacles (mutually exclusive with Mark Reviewed).</li>
+      </ul>
+      <h3>Keyboard shortcuts</h3>
+      <table class="help-table">
+        <tbody>
+          <tr><td><kbd class="kbd">1</kbd>–<kbd class="kbd">9</kbd></td><td>Select species to add</td></tr>
+          <tr><td><kbd class="kbd">Backspace</kbd></td><td>Delete selected annotation</td></tr>
+          <tr><td><kbd class="kbd">Space</kbd></td><td>Open next image</td></tr>
+          <tr><td><kbd class="kbd">Ctrl+Z</kbd> / <kbd class="kbd">Cmd+Z</kbd></td><td>Undo last action (up to 20 steps)</td></tr>
+          <tr><td>Drag / Arrow keys</td><td>Pan canvas</td></tr>
+          <tr><td><kbd class="kbd">+</kbd> / <kbd class="kbd">−</kbd> / header buttons</td><td>Zoom in/out</td></tr>
+          <tr><td><kbd class="kbd">0</kbd></td><td>Fit image to window</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <!-- 3. Barnacle Classifications Page -->
+    <div class="help-card">
+      <h2>Barnacle Classifications Page</h2>
+      <p>
+        Shows a grid of crop images, one per annotated barnacle, centred on that individual with a
+        crosshair marking it. Thousands of barnacles can be browsed and filtered by species, certainty,
+        and source image. Click any cell to open the quick-correct panel and reassign the species.
+        Use pagination to browse all results.
+      </p>
+      <h3>Sort options</h3>
+      <ul>
+        <li>
+          <strong>Uncertain first</strong> — sorts by the <code>species_uncertain</code> flag first
+          (all barnacles whose species is unresolved rise to the top), then by confidence within each
+          group. Use this to work through every unconfirmed individual systematically.
+        </li>
+        <li>
+          <strong>Low confidence first</strong> — sorts purely by the numeric model confidence score,
+          lowest first, ignoring the uncertain flag. Use this to review marginal detections — barnacles
+          that were assigned a species automatically but with weak confidence. A barnacle can be
+          <code>uncertain=false</code> (species was auto-assigned) but still have a low confidence
+          score; "Uncertain first" will not surface it, but "Low confidence first" will.
+        </li>
+        <li>
+          <strong>Most recent first</strong> — shows barnacles in reverse order of database entry,
+          useful for reviewing recently added annotations.
+        </li>
+      </ul>
+    </div>
+
+    <!-- 4. Training Page -->
+    <div class="help-card">
+      <h2>Training Page</h2>
+      <p>
+        Shows training status, epoch count, and live validation metrics as training progresses.
+        Click <strong>Re-train Model</strong> to start a new YOLOv8 training run using all reviewed
+        annotations. Training runs in the background and the page auto-refreshes. At least 3 reviewed
+        images are required before training is available.
+      </p>
+      <h3>Metrics explained</h3>
+      <table class="help-table">
+        <tbody>
+          <tr>
+            <td><strong>mAP50 (seg)</strong></td>
+            <td>Mean Average Precision at IoU ≥ 0.50 for segmentation masks — the primary measure of
+                model quality. Higher is better; 1.0 would be perfect.</td>
+          </tr>
+          <tr>
+            <td><strong>mAP50 (box)</strong></td>
+            <td>Same metric but for bounding-box localisation only, not mask quality.</td>
+          </tr>
+          <tr>
+            <td><strong>Precision</strong></td>
+            <td>Fraction of the model's detections that are correct. Higher precision means fewer
+                false positives.</td>
+          </tr>
+          <tr>
+            <td><strong>Recall</strong></td>
+            <td>Fraction of real barnacles that the model finds. Higher recall means fewer missed
+                barnacles.</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>The learning curve plot shows mAP50 improving over epochs. Training artifacts (confusion
+         matrix, PR curve) appear below once a run completes.</p>
+    </div>
+
+    <!-- 5. Export Page -->
+    <div class="help-card">
+      <h2>Export Page</h2>
+      <ul>
+        <li>
+          <strong>Summary CSV</strong> — one row per plate with counts, densities, and areas by
+          species. Apply treatment, review status, and date range filters before downloading.
+        </li>
+        <li>
+          <strong>Per-Barnacle CSV</strong> — one row per individual with position in mm from the
+          top-left of the effective plate area, area, species, and model confidence.
+        </li>
+        <li>
+          <strong>Annotated Images ZIP</strong> — half-resolution PNG for each plate with coloured
+          barnacle overlays.
+        </li>
+      </ul>
+      <p>Coordinates in the per-barnacle CSV are in mm from the top-left corner of the effective
+         plate area (after edge exclusion).</p>
+    </div>
+
+    <!-- 6. Keyboard Shortcuts -->
+    <div class="help-card">
+      <h2>Keyboard Shortcuts</h2>
+      <table class="help-table">
+        <thead>
+          <tr><th>Key</th><th>Action</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><kbd class="kbd">1</kbd>–<kbd class="kbd">9</kbd></td><td>Select species to add (number matches species order in Settings)</td></tr>
+          <tr><td><kbd class="kbd">Backspace</kbd></td><td>Delete selected annotation</td></tr>
+          <tr><td><kbd class="kbd">Space</kbd></td><td>Open next image</td></tr>
+          <tr><td><kbd class="kbd">Ctrl+Z</kbd> / <kbd class="kbd">Cmd+Z</kbd></td><td>Undo last action (up to 20 steps)</td></tr>
+          <tr><td>Drag / Arrow keys</td><td>Pan canvas</td></tr>
+          <tr><td><kbd class="kbd">+</kbd> / <kbd class="kbd">−</kbd> / header buttons</td><td>Zoom in/out</td></tr>
+          <tr><td><kbd class="kbd">0</kbd></td><td>Fit image to window</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+  </div>
+</main>
+
+<script src="/js/app.js?v=20261129a"></script>
+</body>
+</html>

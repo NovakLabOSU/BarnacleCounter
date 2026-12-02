@@ -49,7 +49,70 @@ po/*~
 # RStudio Connect folder
 rsconnect/
 
-# compiled code 
+# compiled code
 src/*.o
 src/*.so
 src/*.dll
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.pytest_cache/
+
+# BarnacleCounter runtime data (researcher data — not code)
+data/barnacle_counter.db
+data/pre_restore_snapshot.db
+data/settings.json
+
+# Model weights (large binary files)
+models/
+
+# Exports and logs
+exports/
+logs/
+
+# MkDocs build output
+docs/site/
+
+# Tile cache
+data/tiles/
+
+# YOLO training output (models tracked via models/ above)
+data/yolo_dataset/
+data/yolo_tiles/
+
+# Training logs
+data/train_log.json
+*.pt
+
+# Ultralytics run dirs
+runs/
+
+# macOS
+.DS_Store
+
+# Large data and assets — stored on HuggingFace instead
+images/
+data/yolo_tiles_v2/
+data/yolo_dataset_v2/
+data/maskrcnn_coco/
+data/label_diagnostics_v2/
+data/species_classifier_diagnostics/
+data/dot_colour_audit.csv
+data/*.db
+data/*.db-shm
+data/*.db-wal
+
+# Test/debug output directories
+data/detection_test/
+data/mask_test/
+data/maskrcnn_eval_smoke/
+
+# HuggingFace upload scripts (may contain tokens)
+scripts/hf_upload.py
+
+# Claude session data
+.claude/

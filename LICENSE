@@ -1,0 +1,57 @@
+Creative Commons Attribution-NonCommercial 4.0 International
+
+Copyright (c) 2026 Mark Novak
+
+This work is licensed under the Creative Commons Attribution-NonCommercial 4.0
+International License. To view a copy of this license, visit
+https://creativecommons.org/licenses/by-nc/4.0/ or send a letter to:
+
+Creative Commons
+PO Box 1866
+Mountain View, CA 94042
+USA
+
+---
+
+CREATIVE COMMONS CORPORATION IS NOT A LAW FIRM AND DOES NOT PROVIDE LEGAL
+SERVICES. DISTRIBUTION OF THIS DOCUMENT DOES NOT CREATE AN ATTORNEY-CLIENT
+RELATIONSHIP. CREATIVE COMMONS PROVIDES THIS INFORMATION ON AN "AS-IS" BASIS.
+CREATIVE COMMONS MAKES NO WARRANTIES REGARDING THE USE OF THIS DOCUMENT OR THE
+INFORMATION OR WORKS PROVIDED HEREUNDER, AND DISCLAIMS LIABILITY FOR DAMAGES
+RESULTING FROM THE USE OF THIS DOCUMENT OR THE INFORMATION OR WORKS PROVIDED
+HEREUNDER.
+
+---
+
+You are free to:
+
+  Share — copy and redistribute the material in any medium or format
+  Adapt — remix, transform, and build upon the material
+
+Under the following terms:
+
+  Attribution — You must give appropriate credit, provide a link to the
+  license, and indicate if changes were made. You may do so in any reasonable
+  manner, but not in any way that suggests the licensor endorses you or your use.
+
+  NonCommercial — You may not use the material for commercial purposes.
+
+  No additional restrictions — You may not apply legal terms or technological
+  measures that legally restrict others from doing anything the license permits.
+
+---
+
+THIRD-PARTY DEPENDENCIES
+
+This software incorporates the following components under separate licenses:
+
+  YOLOv8-seg (Ultralytics)  — GNU Affero General Public License v3.0 (AGPL-3.0)
+                               https://github.com/ultralytics/ultralytics/blob/main/LICENSE
+                               If you distribute this software, AGPL-3.0 terms apply
+                               to the YOLOv8 component and may require source disclosure.
+
+  Segment Anything 2 (SAM2) — Apache License 2.0
+  (Meta Platforms, Inc.)      https://github.com/facebookresearch/sam2/blob/main/LICENSE
+
+Users are responsible for compliance with the licenses of all third-party
+components when redistributing or deploying this software.
