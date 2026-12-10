@@ -353,7 +353,7 @@ def _run_prediction(image_id: int):
                 ).delete(synchronize_session=False)
                 db.flush()
 
-                model_ver = "barnacle_seg_v2" if yolo_weights is not None else "sam2_amg"
+                model_ver = "barnacle_seg_v3" if yolo_weights is not None else "sam2_amg"
                 for d in detections:
                     db.add(Annotation(
                         image_id=image_id,
@@ -366,7 +366,7 @@ def _run_prediction(image_id: int):
                         area_px2=d.area_px2,
                         area_mm2=d.area_mm2,
                         equivalent_diameter_mm=d.equivalent_diameter_mm,
-                        source="predicted_v2" if yolo_weights is not None else "predicted",
+                        source="predicted_v3" if yolo_weights is not None else "predicted",
                         model_version=model_ver,
                         confidence=d.confidence,
                         species_uncertain=d.species_uncertain,

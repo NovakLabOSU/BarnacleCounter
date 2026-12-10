@@ -97,7 +97,11 @@ runs/
 # Large data and assets — stored on HuggingFace instead
 images/
 data/yolo_tiles_v2/
+data/yolo_tiles_v3/
+data/yolo_tiles_new_plates/
+data/yolo_tiles_blanks/
 data/yolo_dataset_v2/
+data/yolo_dataset_v3/
 data/maskrcnn_coco/
 data/label_diagnostics_v2/
 data/species_classifier_diagnostics/

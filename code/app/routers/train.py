@@ -18,12 +18,12 @@ from sqlalchemy.orm import Session
 from code.data.database import Image, SessionLocal, get_db
 
 ROOT = Path(__file__).parent.parent.parent.parent
-TILES_DIR    = ROOT / "data" / "yolo_tiles_v2"
-DATASET_YAML = TILES_DIR / "dataset.yaml"
+TILES_DIR    = ROOT / "data" / "yolo_tiles_v3"
+DATASET_YAML = ROOT / "data" / "yolo_dataset_v3" / "data.yaml"
 MODELS_DIR   = ROOT / "models" / "yolo"
 TRAIN_LOG    = ROOT / "data" / "train_log.json"
-PROGRESS_FILE    = MODELS_DIR / "barnacle_seg_v2" / "training_progress.json"
-METRICS_BEFORE   = MODELS_DIR / "barnacle_seg_v2" / "metrics_snapshot_before.json"
+PROGRESS_FILE    = MODELS_DIR / "barnacle_seg_v3" / "training_progress.json"
+METRICS_BEFORE   = MODELS_DIR / "barnacle_seg_v3" / "metrics_snapshot_before.json"
 
 # Species colors in BGR: class 0 = white barnacle (blue), class 1 = dark (orange)
 _SPECIES_BGR = {0: (178, 114, 0), 1: (0, 159, 230)}
@@ -355,11 +355,11 @@ def _training_pipeline(model: str, epochs: int, batch: int):
 
     try:
         # ── Preserve pre-training metrics for before/after comparison ──────
-        results_csv = MODELS_DIR / "barnacle_seg_v2" / "results.csv"
+        results_csv = MODELS_DIR / "barnacle_seg_v3" / "results.csv"
         if results_csv.exists():
             try:
                 shutil.copy2(str(results_csv),
-                             str(MODELS_DIR / "barnacle_seg_v2" / "results_before_retrain.csv"))
+                             str(MODELS_DIR / "barnacle_seg_v3" / "results_before_retrain.csv"))
                 rows: list = []
                 with open(results_csv) as _f:
                     rows = list(csv.DictReader(_f))
@@ -412,7 +412,7 @@ def _training_pipeline(model: str, epochs: int, batch: int):
         best_pt = train_yolov8_seg(
             dataset_yaml=DATASET_YAML,
             base_model=model,
-            output_name="barnacle_seg_v2",
+            output_name="barnacle_seg_v3",
             epochs=epochs,
             batch=batch,
             progress_file=PROGRESS_FILE,
@@ -451,7 +451,7 @@ def _training_pipeline(model: str, epochs: int, batch: int):
 
         # Promote the new best weights so detect.py / predict.py always use the
         # most recently trained checkpoint.
-        new_best = MODELS_DIR / "barnacle_seg_v2" / "weights" / "best.pt"
+        new_best = MODELS_DIR / "barnacle_seg_v3" / "weights" / "best.pt"
         canonical = MODELS_DIR / "barnacle_seg_best.pt"
         if new_best.exists():
             shutil.copy2(str(new_best), str(canonical))
@@ -487,7 +487,7 @@ def get_metrics():
             pass
 
     # Also read live results.csv from the most recent training run
-    results_csv = MODELS_DIR / "barnacle_seg_v2" / "results.csv"
+    results_csv = MODELS_DIR / "barnacle_seg_v3" / "results.csv"
     if results_csv.exists():
         try:
             import csv
@@ -600,7 +600,7 @@ def get_artifact(filename: str):
         return Response(content=content, media_type="image/jpeg",
                         headers={"Cache-Control": "no-cache"})
 
-    path = MODELS_DIR / "barnacle_seg_v2" / filename
+    path = MODELS_DIR / "barnacle_seg_v3" / filename
     if not path.exists():
         raise HTTPException(status_code=404, detail=f"{filename} not yet generated")
     media = "image/png" if filename.endswith(".png") else "image/jpeg"
@@ -611,7 +611,7 @@ def get_artifact(filename: str):
 @router.get("/artifacts")
 def list_artifacts():
     """Return which artifact files are currently available."""
-    run_dir = MODELS_DIR / "barnacle_seg_v2"
+    run_dir = MODELS_DIR / "barnacle_seg_v3"
     _TILE_GENERATED = {"train_batch0.jpg", "train_batch1.jpg", "train_batch2.jpg", "labels.jpg"}
     tiles_exist = (TILES_DIR / "images" / "train").exists()
     available = []
@@ -630,7 +630,7 @@ def list_artifacts():
 
 @router.get("/epoch-plot.svg")
 def epoch_plot():
-    results_csv = MODELS_DIR / "barnacle_seg_v2" / "results.csv"
+    results_csv = MODELS_DIR / "barnacle_seg_v3" / "results.csv"
     if not results_csv.exists():
         raise HTTPException(status_code=404, detail="No training results yet")
 

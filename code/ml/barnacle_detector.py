@@ -450,14 +450,10 @@ def _common_post_process(
     cross_tile_iou = det_cfg.get("yolo_iou_threshold", 0.3)
     final = _nms(all_detections, iou_threshold=cross_tile_iou)
 
-    # --- CNN disagreement uncertainty (primary signal) ---
-    # Replace the YOLO-confidence-threshold uncertain flag with CNN disagreement:
-    # flag a detection uncertain when the ResNet classifier disagrees with YOLO.
-    # Falls back to the confidence-threshold flag already set in _detect_yolo if
-    # the CNN checkpoint is not present.
-    cnn_model, cnn_device = _load_cnn_classifier(settings)
-    if cnn_model is not None:
-        final = _apply_cnn_uncertainty(final, img_bgr, cnn_model, cnn_device)
+    # CNN species classifier is skipped: with a single-class model (nc=1) there
+    # is only one species, so CNN disagreement is not meaningful.  The
+    # confidence-threshold species_uncertain flag set in _detect_yolo is
+    # sufficient to queue low-confidence detections for manual review.
 
     return final
 
@@ -483,8 +479,8 @@ def _detect_yolo(
              ("cuda" if torch.cuda.is_available() else "cpu")
     model = _load_yolo_model(yolo_weights)
 
-    # YOLO class 0 → species_id 1 (White), class 1 → species_id 2 (Dark)
-    yolo_cls_to_species_id = {0: 1, 1: 2}
+    # YOLO class 0 → species_id 1 (single-class "Barnacle" model)
+    yolo_cls_to_species_id = {0: 1}
 
     tiles = _generate_tile_grid(plate_corners, img_bgr.shape, tile_size, stride)
     raw_detections = []

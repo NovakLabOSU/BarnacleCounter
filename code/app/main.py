@@ -41,20 +41,12 @@ async def _lifespan(app: FastAPI):
             "species": [
                 {
                     "id": 1,
-                    "name": "White barnacle",
+                    "name": "Barnacle",
                     "active": True,
                     "is_undifferentiated": False,
                     "dot_color_hsv": {"h_min": 0, "h_max": 10, "s_min": 150, "s_max": 255, "v_min": 150, "v_max": 255},
                     "dot_color_hsv_wrap": {"h_min": 170, "h_max": 180, "s_min": 150, "s_max": 255, "v_min": 150, "v_max": 255},
                     "display_color_hex": "#0072B2",
-                },
-                {
-                    "id": 2,
-                    "name": "Dark barnacle",
-                    "active": True,
-                    "is_undifferentiated": False,
-                    "dot_color_hsv": {"h_min": 35, "h_max": 85, "s_min": 50, "s_max": 255, "v_min": 50, "v_max": 255},
-                    "display_color_hex": "#E69F00",
                 },
                 {
                     "id": 0,

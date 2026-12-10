@@ -4,7 +4,7 @@ A locally-hosted web app for automatically detecting, counting, and measuring ba
 
 ## What it does
 
-- Detects and segments two barnacle species (White barnacle and Dark barnacle) in 5408x3600 px JPEG images using a YOLOv8-seg model (`models/yolo/barnacle_seg_best.pt`)
+- Detects and segments barnacles in 5408x3600 px JPEG images using a single-class YOLOv8-seg model; species identification is handled separately via manual review
 - Applies a ResNet-18 species classifier to flag uncertain detections when YOLO and CNN predictions disagree, queuing them for manual confirmation before an image is marked reviewed
 - Locates plate boundaries and central washers using classical computer vision; excludes the washer and an optional edge-exclusion margin from counts
 - Outputs per-barnacle measurements — x/y coordinates in mm, area in mm2, equivalent diameter — in an R-ready CSV
@@ -106,11 +106,11 @@ All runtime parameters are stored in `data/settings.json` and editable from the 
 | `detection.min_barnacle_area_px` | 150.0 | Minimum barnacle area filter |
 | `detection.max_barnacle_area_px` | 30000.0 | Maximum barnacle area filter |
 | `detection.confidence_threshold` | 0.15 | YOLO detection confidence cutoff |
-| `detection.species_uncertain_threshold` | 0.5 | Classifier score below which a detection is flagged for manual review |
+| `detection.species_uncertain_threshold` | 0.5 | Confidence below which a detection is flagged for manual review regardless of species |
 | `detection.max_det` | 1500 | Maximum detections per image |
 | `active_learning.min_reviewed_images` | 10 | Reviewed images required before retraining is enabled |
 
-Species are configured in the `species` array. Two species are active by default: White barnacle (id 1) and Dark barnacle (id 2).
+Species are configured in the `species` array. One species is active by default: Barnacle (id 1).
 
 ## Exports
 
