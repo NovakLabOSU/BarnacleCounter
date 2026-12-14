@@ -67,8 +67,14 @@ data/barnacle_counter.db
 data/pre_restore_snapshot.db
 data/settings.json
 
-# Model weights (large binary files)
-models/
+# Large foundation / experimental models (not tracked in git)
+models/sam2/
+models/maskrcnn_smoke/
+
+# Training run directories (epoch checkpoints, plots, logs — large and ephemeral)
+models/yolo/barnacle_seg_v2/
+models/yolo/barnacle_seg_v3-2/
+models/yolo/barnacle_seg_v3b/
 
 # Exports and logs
 exports/
@@ -86,7 +92,6 @@ data/yolo_tiles/
 
 # Training logs
 data/train_log.json
-*.pt
 
 # Ultralytics run dirs
 runs/

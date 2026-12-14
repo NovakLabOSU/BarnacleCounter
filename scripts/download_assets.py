@@ -1,7 +1,13 @@
 """
-download_assets.py — Pull models and data from HuggingFace after cloning.
+download_assets.py — Pull SAM2 weights and training data from HuggingFace after cloning.
 
-Usage:
+YOLO model weights (barnacle_seg_best.pt) are tracked in Git LFS and are fetched with:
+    git lfs pull
+This script handles SAM2 weights and training data only.
+
+Usage (run after activating the virtual environment):
+    source .venv/bin/activate
+    git lfs pull
     python scripts/download_assets.py
 
 Both repos are public; no token is required.
@@ -26,8 +32,7 @@ except ImportError:
 # ---------------------------------------------------------------------------
 # Repo identifiers
 # ---------------------------------------------------------------------------
-MODEL_REPO = "marknovak/barnacle-counter"
-DATA_REPO  = "marknovak/barnacle-counter-data"
+DATA_REPO = "marknovak/barnacle-counter-data"
 
 # ---------------------------------------------------------------------------
 # Resolve paths relative to the repo root (one level up from scripts/)
@@ -42,41 +47,10 @@ def repo_path(*parts):
 # ---------------------------------------------------------------------------
 for d in [
     repo_path("models", "yolo"),
-    repo_path("models", "yolo", "barnacle_seg_v2"),
-    repo_path("models", "species_classifier"),
     repo_path("images"),
     repo_path("data"),
 ]:
     os.makedirs(d, exist_ok=True)
-
-# ---------------------------------------------------------------------------
-# Download from the model repo
-# ---------------------------------------------------------------------------
-print("=== Downloading model weights from", MODEL_REPO, "===")
-
-print("  barnacle_seg_best.pt ...")
-hf_hub_download(
-    repo_id=MODEL_REPO,
-    repo_type="model",
-    filename="barnacle_seg_best.pt",
-    local_dir=repo_path("models", "yolo"),
-)
-
-print("  barnacle_seg_v2/ folder ...")
-snapshot_download(
-    repo_id=MODEL_REPO,
-    repo_type="model",
-    allow_patterns="barnacle_seg_v2/**",
-    local_dir=repo_path("models", "yolo"),
-)
-
-print("  species_classifier/best_crop48px.pth ...")
-hf_hub_download(
-    repo_id=MODEL_REPO,
-    repo_type="model",
-    filename="species_classifier/best_crop48px.pth",
-    local_dir=repo_path("models", "species_classifier"),
-)
 
 # ---------------------------------------------------------------------------
 # Download from the dataset repo
