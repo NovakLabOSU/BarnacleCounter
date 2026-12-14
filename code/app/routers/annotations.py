@@ -16,6 +16,31 @@ from code.data.database import Annotation, AuditLog, Image, SessionLocal, get_db
 
 ROOT = Path(__file__).parent.parent.parent.parent
 IMAGES_DIR = ROOT / "images"
+SETTINGS_PATH = ROOT / "data" / "settings.json"
+
+
+def _species_color_map_bgr() -> dict:
+    """Return {species_id: (B, G, R)} from settings.json active species.
+    When only one species is active, all species_ids map to that colour so
+    annotations stored with an old species_id don't render as a second colour."""
+    try:
+        s = json.loads(SETTINGS_PATH.read_text())
+        all_species = s.get("species", [])
+        active = [sp for sp in all_species if sp.get("active", True)]
+
+        def hex_to_bgr(hex_color):
+            h = hex_color.lstrip("#")
+            r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+            return (b, g, r)
+
+        if len(active) == 1:
+            single = hex_to_bgr(active[0].get("display_color_hex", "#888888"))
+            return {sp["id"]: single for sp in all_species}
+
+        return {sp["id"]: hex_to_bgr(sp.get("display_color_hex", "#888888"))
+                for sp in active}
+    except Exception:
+        return {}
 
 # Small LRU cache for half-resolution images to speed up batch crop requests.
 # Each half-res image is ~14 MB; cache 4 = ~56 MB max.
@@ -86,6 +111,8 @@ def browse_annotations(
     species_id: Optional[int] = None,
     image_id: Optional[int] = None,
     uncertain: Optional[bool] = None,
+    confirmed: Optional[bool] = None,
+    source: Optional[str] = None,
     flagged: bool = False,
     sort: str = "uncertain_first",   # uncertain_first | confidence_asc | id_desc
     limit: int = 100,
@@ -102,11 +129,13 @@ def browse_annotations(
         q = q.filter(Annotation.image_id == image_id)
     if uncertain is not None:
         q = q.filter(Annotation.species_uncertain == uncertain)
+    if confirmed is not None:
+        q = q.filter(Annotation.reviewer_confirmed == confirmed)
+    if source is not None:
+        q = q.filter(Annotation.source == source)
 
-    if sort == "uncertain_first":
-        q = q.order_by(Annotation.species_uncertain.desc(), Annotation.confidence.asc())
-    elif sort == "confidence_asc":
-        q = q.order_by(Annotation.confidence.asc())
+    if sort == "confidence_asc":
+        q = q.order_by(Annotation.confidence.is_(None).asc(), Annotation.confidence.asc())
     else:  # id_desc — most recently added
         q = q.order_by(Annotation.id.desc())
 
@@ -365,10 +394,8 @@ def get_crop(annotation_id: int, size: int = 30, db: Session = Depends(get_db)):
     crop = cv2.resize(crop, (display_size, display_size), interpolation=cv2.INTER_NEAREST)
 
     # Draw a coloured crosshair so the target barnacle is unambiguous.
-    # Species 1 (white barnacle) → blue circle; species 2 (dark) → orange;
-    # unknown → white. Thin outline so it doesn't obscure the barnacle itself.
-    species_colors = {1: (178, 114, 0), 2: (0, 159, 230)}  # BGR: blue, orange
-    color = species_colors.get(ann.species_id, (200, 200, 200))
+    # Colour is read from settings.json (species display colour → BGR).
+    color = _species_color_map_bgr().get(ann.species_id, (200, 200, 200))
     cx_d, cy_d = display_size // 2, display_size // 2
     r = max(4, display_size // 10)
     cv2.circle(crop, (cx_d, cy_d), r, color, 1, lineType=cv2.LINE_AA)

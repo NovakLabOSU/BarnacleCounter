@@ -6,6 +6,7 @@ function app() {
 
     // Images list
     images: [],
+    imageStats: {},
     loading: false,
     filterStatus: '',
     uploading: false,
@@ -24,7 +25,9 @@ function app() {
     currentImage: null,
     annotations: [],
     settings: null,
-    activeSpecies: [],
+    get activeSpecies() {
+      return (this.settings?.species || []).filter(s => s.active && !s.is_undifferentiated);
+    },
     selectedSpecies: '',
 
     // Review canvas
@@ -67,11 +70,15 @@ function app() {
 
     // Barnacle grid
     barnacleGrid: { total: 0, limit: 100, items: [] },
-    barnacleFilter: { species_id: '', uncertain: '', image_id: '' },
-    barnacleSort: 'uncertain_first',
+    barnacleStats: { confirmed: 0, unconfirmed: 0 },
+    barnacleFilter: { species_id: '', source: '', confirmed: '', image_id: '' },
+    showAnnotations: true,
+    barnacleSort: 'confidence_asc',
     barnacleGridOffset: 0,
     barnacleGridLoading: false,
     selectedBarnacle: null,
+    barnacleSelectedIdx: -1,
+    cropScale: 1,
 
     // Training artifacts
     trainArtifacts: [],
@@ -98,7 +105,7 @@ function app() {
     detectMsg: '',
 
     async init() {
-      await Promise.all([this.loadImages(), this.loadSettings(), this.loadTrainStatus()]);
+      await Promise.all([this.loadImages(), this.loadImageStats(), this.loadSettings(), this.loadTrainStatus()]);
       window.addEventListener('keydown', e => this._handleKey(e));
     },
 
@@ -115,12 +122,25 @@ function app() {
         this.undo();
         return;
       }
+      if (this.page === 'barnacles' && this.selectedBarnacle) {
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          this.cropScale = Math.min(4, this.cropScale + 0.25);
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          this.cropScale = Math.max(1, this.cropScale - 0.25);
+        } else if (e.code === 'Escape') {
+          this.selectedBarnacle = null; this.barnacleSelectedIdx = -1; this.cropScale = 1;
+        }
+        return;
+      }
       if (this.page === 'review') {
         if (e.code === 'Space') {
           e.preventDefault();
           const idx = this.images.findIndex(i => i.id === this.currentImage?.id);
           if (idx >= 0 && idx < this.images.length - 1) this.openImage(this.images[idx + 1]);
         } else if (e.code === 'Backspace' || e.code === 'Delete') {
+          e.preventDefault();
           if (this.selectedAnnotation) {
             this.deleteAnnotation(this.selectedAnnotation.id);
           }
@@ -129,6 +149,9 @@ function app() {
           if (sp) this.selectedSpecies = sp.id;
         } else if (e.code === 'Escape') {
           this.selectedAnnotation = null;
+          this.drawCanvas();
+        } else if (e.key === 'h' || e.key === 'H') {
+          this.showAnnotations = !this.showAnnotations;
           this.drawCanvas();
         } else if (e.key === '+' || e.key === '=' || e.code === 'Equal') {
           e.preventDefault();
@@ -159,6 +182,18 @@ function app() {
       } finally {
         this.loading = false;
       }
+    },
+
+    async loadImageStats() {
+      const r = await fetch('/api/images');
+      if (!r.ok) return;
+      const all = await r.json();
+      const counts = {};
+      for (const img of all) {
+        const s = img.review_status?.startsWith('processing') ? 'processing' : (img.review_status || 'unprocessed');
+        counts[s] = (counts[s] || 0) + 1;
+      }
+      this.imageStats = { ...counts, total: all.length };
     },
 
     async loadAnnotateImages() {
@@ -218,7 +253,7 @@ function app() {
         done++;
       }
       this.uploading = false;
-      await this.loadImages();
+      await Promise.all([this.loadImages(), this.loadImageStats()]);
     },
 
     async _checkUploadedImage(imageId, filename) {
@@ -248,6 +283,7 @@ function app() {
       this.ocrResult = null;
       this._tileCache = {};
       this._loadingTiles = new Set();
+      this.showAnnotations = true;
       this.page = 'review';
       // Fetch full image detail to get real width/height and geometry
       try {
@@ -360,9 +396,12 @@ function app() {
           const r = await fetch(`/api/predict/${imageId}/status`);
           if (!r.ok) { this.detectRunning = false; return; }
           const s = await r.json();
-          if (s.processing_status === 'processing') {
-            this.detectMsg = 'Processing…';
-            setTimeout(poll, 3000);
+          if (s.processing_status && s.processing_status.startsWith('processing')) {
+            const stage = s.processing_status.split(':')[1];
+            if (stage === 'plate') this.detectMsg = 'Step 1/2: Detecting plate…';
+            else if (stage === 'barnacles') this.detectMsg = 'Step 2/2: Running detector…';
+            else this.detectMsg = 'Processing…';
+            setTimeout(poll, 2000);
           } else {
             this.detectRunning = false;
             this.detectMsg = '';
@@ -439,7 +478,8 @@ function app() {
       });
       if (r.ok) {
         this.currentImage.review_status = 'reviewed';
-        await this.loadImages();
+        await Promise.all([this.loadImages(), this.loadImageStats()]);
+        this.page = 'images';
       } else {
         const err = await r.json();
         alert(err.detail);
@@ -454,7 +494,8 @@ function app() {
         body: JSON.stringify({ status: 'confirmed_zero' }),
       });
       this.currentImage.review_status = 'confirmed_zero';
-      await this.loadImages();
+      await Promise.all([this.loadImages(), this.loadImageStats()]);
+      this.page = 'images';
     },
 
     toggleBlindMode() {
@@ -509,7 +550,7 @@ function app() {
       // Use /overview.jpg — returns a correctly-proportioned downscale (no padding squash).
       // drawImage with explicit dest size (nativeW × nativeH) maps overview pixel space
       // to full-image pixel space so annotation coordinates stay correct.
-      const imgUrl = `/api/images/${this.currentImage.id}/overview.jpg`;
+      const imgUrl = `/api/images/${this.currentImage.id}/overview.jpg?max_px=2704`;
       const bg = new Image();
       bg.onload = () => {
         ctx.save();
@@ -519,13 +560,15 @@ function app() {
         this._drawTiles(ctx);
 
         // Draw annotations
-        const colorMap = this._buildColorMap();
-        for (const ann of this.annotations) {
-          if (ann.flagged) continue;
-          // In blind mode, hide annotations that existed before blind mode was activated
-          if (this.blindMode && this.blindModeOriginalIds && this.blindModeOriginalIds.has(ann.id)) continue;
-          const color = ann.species_uncertain ? '#ff9500' : (colorMap[ann.species_id] || '#888888');
-          this._drawAnnotation(ctx, ann, color);
+        if (this.showAnnotations) {
+          const colorMap = this._buildColorMap();
+          for (const ann of this.annotations) {
+            if (ann.flagged) continue;
+            // In blind mode, hide annotations that existed before blind mode was activated
+            if (this.blindMode && this.blindModeOriginalIds && this.blindModeOriginalIds.has(ann.id)) continue;
+            const color = ann.species_uncertain ? '#ff9500' : (colorMap[ann.species_id] || '#888888');
+            this._drawAnnotation(ctx, ann, color);
+          }
         }
         ctx.restore();
       };
@@ -533,7 +576,7 @@ function app() {
     },
 
     // Returns the tile zoom level z such that one tile covers nativeW/2^z pixels.
-    // We activate tile rendering at z >= 2 (overview is sharp enough below that).
+    // We activate tile rendering at z >= 1 (overview is sharp enough below that).
     _targetZ() {
       return Math.max(0, Math.round(Math.log2(this.viewScale * this.nativeW / 256)));
     },
@@ -562,7 +605,7 @@ function app() {
     // Draws high-resolution tiles over the overview when zoomed in enough.
     _drawTiles(ctx) {
       const z = this._targetZ();
-      if (z < 2) return; // overview already sharp enough
+      if (z < 1) return; // overview already sharp enough
       const imgId = this.currentImage.id;
       for (const { z: tz, x, y, canvasX, canvasY } of this._visibleTiles(z)) {
         const key = `${imgId}/${tz}/${x}/${y}`;
@@ -592,10 +635,16 @@ function app() {
     },
 
     _buildColorMap() {
-      const m = {};
-      for (const sp of (this.settings?.species || [])) {
-        m[sp.id] = sp.display_color_hex;
+      // When only one species is active, map every species_id to that colour so
+      // annotations stored with an old species_id don't render as a second colour.
+      if (this.activeSpecies.length === 1) {
+        const singleColor = this.activeSpecies[0].display_color_hex;
+        const m = {};
+        for (const sp of (this.settings?.species || [])) m[sp.id] = singleColor;
+        return m;
       }
+      const m = {};
+      for (const sp of this.activeSpecies) m[sp.id] = sp.display_color_hex;
       return m;
     },
 
@@ -619,13 +668,20 @@ function app() {
         } catch {}
       }
 
-      // Dot at centroid
+      // Hollow circle at centroid so the barnacle beneath remains visible
+      const r = isSelected ? 8 : 6;
       ctx.beginPath();
-      ctx.arc(ann.x_px, ann.y_px, isSelected ? 8 : 5, 0, Math.PI * 2);
+      ctx.arc(ann.x_px, ann.y_px, r, 0, Math.PI * 2);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = isSelected ? 2.5 : 1.5;
+      ctx.stroke();
+      // Tiny filled centre dot to mark exact position
+      ctx.beginPath();
+      ctx.arc(ann.x_px, ann.y_px, 1.5, 0, Math.PI * 2);
       ctx.fillStyle = color;
       ctx.fill();
       if (ann.species_uncertain) {
-        ctx.fillStyle = '#000';
+        ctx.fillStyle = color;
         ctx.font = 'bold 8px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
@@ -756,6 +812,33 @@ function app() {
     // Image is flex-centred; transform: translate(panX,panY) scale(scale)
     // with transform-origin:50% 50% (default). Pan values are in screen px
     // relative to the flex-centred position.
+    artifactDesc(name) {
+      const d = {
+        'confusion_matrix.png':            'Which detections were correct vs incorrect — rows = actual, columns = predicted.',
+        'confusion_matrix_normalized.png':  'Confusion matrix as percentages.',
+        'results.png':                      'All metrics over every epoch. Rising val loss while train loss falls = overfitting.',
+        'PR_curve.png':                     'Precision vs Recall tradeoff across confidence thresholds.',
+        'BoxPR_curve.png':                  'Precision–Recall for bounding-box detections.',
+        'MaskPR_curve.png':                 'Precision–Recall for segmentation masks.',
+        'F1_curve.png':                     'F1 vs confidence threshold — the peak marks the optimal threshold to use in Settings.',
+        'BoxF1_curve.png':                  'Box F1 curve — peak = optimal confidence threshold.',
+        'MaskF1_curve.png':                 'Mask F1 curve — peak = optimal confidence threshold.',
+        'P_curve.png':                      'Precision at each confidence threshold.',
+        'BoxP_curve.png':                   'Box precision at each confidence threshold.',
+        'MaskP_curve.png':                  'Mask precision at each confidence threshold.',
+        'R_curve.png':                      'Recall at each confidence threshold.',
+        'BoxR_curve.png':                   'Box recall at each confidence threshold.',
+        'MaskR_curve.png':                  'Mask recall at each confidence threshold.',
+        'confusion_matrices.jpg':           'How accurately the model classifies detections (true vs false positives/negatives).',
+        'metric_curves.jpg':                'Precision, recall, and F1 at every confidence threshold. The F1 curve peak marks the optimal threshold (adjustable in Settings → Detection).',
+        'labels.jpg':                       'Class balance (counts per species) and bounding-box size distribution in the training data.',
+        'train_batch0.jpg':                 'Sample training tiles with ground-truth annotations overlaid — what the model is trained on.',
+        'train_batch1.jpg':                 'Sample training tiles with ground-truth annotations overlaid.',
+        'train_batch2.jpg':                 'Sample training tiles with ground-truth annotations overlaid.',
+      };
+      return d[name] || '';
+    },
+
     openArtifact(url) {
       this.artifactZoom = url;
       this.artifactScale = 1;
@@ -801,8 +884,7 @@ function app() {
         const r = await fetch('/api/settings');
         if (r.ok) {
           this.settings = await r.json();
-          this.activeSpecies = (this.settings.species || [])
-            .filter(s => s.active && !s.is_undifferentiated);
+          if (this.activeSpecies.length === 1) this.selectedSpecies = this.activeSpecies[0].id;
         }
       } catch {}
     },
@@ -815,8 +897,7 @@ function app() {
       });
       if (r.ok) {
         this.settingsSaved = true;
-        this.activeSpecies = (this.settings.species || [])
-          .filter(s => s.active && !s.is_undifferentiated);
+        if (this.activeSpecies.length === 1) this.selectedSpecies = this.activeSpecies[0].id;
         setTimeout(() => { this.settingsSaved = false; }, 2500);
       }
     },
@@ -884,7 +965,8 @@ function app() {
           sort: this.barnacleSort,
         });
         if (this.barnacleFilter.species_id !== '') params.set('species_id', this.barnacleFilter.species_id);
-        if (this.barnacleFilter.uncertain !== '') params.set('uncertain', this.barnacleFilter.uncertain);
+        if (this.barnacleFilter.source !== '') params.set('source', this.barnacleFilter.source);
+        if (this.barnacleFilter.confirmed !== '') params.set('confirmed', this.barnacleFilter.confirmed);
         if (this.barnacleFilter.image_id !== '') params.set('image_id', this.barnacleFilter.image_id);
         const r = await fetch('/api/annotations/browse?' + params);
         if (r.ok) this.barnacleGrid = await r.json();
@@ -893,8 +975,58 @@ function app() {
       }
     },
 
+    async loadBarnacleStats() {
+      const [rc, ru, ri, rp, rm] = await Promise.all([
+        fetch('/api/annotations/browse?limit=1&offset=0&confirmed=true'),
+        fetch('/api/annotations/browse?limit=1&offset=0&confirmed=false'),
+        fetch('/api/annotations/browse?limit=1&offset=0&source=imported'),
+        fetch('/api/annotations/browse?limit=1&offset=0&source=predicted_v3'),
+        fetch('/api/annotations/browse?limit=1&offset=0&source=manual'),
+      ]);
+      const [dc, du, di, dp, dm] = await Promise.all([rc.json(), ru.json(), ri.json(), rp.json(), rm.json()]);
+      this.barnacleStats = {
+        confirmed: dc.total, unconfirmed: du.total,
+        srcImported: di.total, srcDetected: dp.total, srcManual: dm.total,
+      };
+    },
+
     selectBarnacle(ann) {
       this.selectedBarnacle = ann;
+      this.barnacleSelectedIdx = this.barnacleGrid.items.findIndex(a => a.id === ann.id);
+      this.cropScale = 1;
+    },
+
+    advanceBarnacle() {
+      const items = this.barnacleGrid.items;
+      const nextIdx = this.barnacleSelectedIdx + 1;
+      if (nextIdx < items.length) {
+        this.selectedBarnacle = items[nextIdx];
+        this.barnacleSelectedIdx = nextIdx;
+        this.cropScale = 1;
+      } else {
+        this.selectedBarnacle = null;
+        this.barnacleSelectedIdx = -1;
+        this.cropScale = 1;
+      }
+    },
+
+    async keepBarnacle(annotationId) {
+      await fetch(`/api/annotations/${annotationId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reviewer_confirmed: true }),
+      });
+      const ann = this.barnacleGrid.items.find(a => a.id === annotationId);
+      if (ann) ann.reviewer_confirmed = true;
+      if (this.selectedBarnacle?.id === annotationId) {
+        this.selectedBarnacle = { ...this.selectedBarnacle, reviewer_confirmed: true };
+      }
+      this.advanceBarnacle();
+    },
+
+    onCropWheel(event) {
+      const delta = event.deltaY > 0 ? -0.25 : 0.25;
+      this.cropScale = Math.min(4, Math.max(1, this.cropScale + delta));
     },
 
     async setBarnacleSpecies(annotationId, speciesId) {
@@ -911,6 +1043,17 @@ function app() {
       }
     },
 
+    async deleteBarnacle(annotationId) {
+      await fetch(`/api/annotations/${annotationId}`, { method: 'DELETE' });
+      // Adjust index before removing the item so advanceBarnacle lands on the right next item
+      const removedIdx = this.barnacleGrid.items.findIndex(a => a.id === annotationId);
+      this.barnacleGrid.items = this.barnacleGrid.items.filter(a => a.id !== annotationId);
+      this.barnacleGrid.total = Math.max(0, this.barnacleGrid.total - 1);
+      // Position index at the item that was just after the deleted one
+      this.barnacleSelectedIdx = removedIdx - 1;
+      this.advanceBarnacle();
+    },
+
     speciesName(speciesId) {
       const sp = (this.settings?.species || []).find(s => s.id === speciesId);
       return sp ? sp.name : (speciesId === null ? 'Unclassified' : `Species ${speciesId}`);
@@ -922,7 +1065,9 @@ function app() {
     },
 
     async startTraining() {
-      if (!confirm('Start YOLO model training? This may take several hours.')) return;
+      const minReviewed = this.settings?.active_learning?.min_reviewed_images ?? 10;
+      const msg = `Retraining will REPLACE the current model (barnacle_seg_best.pt) with one trained on ${this.trainStatus.reviewed_images} reviewed image(s).\n\nIf the new model performs worse you will need to restore the previous weights manually.\n\nTraining may take several hours on CPU.\n\nProceed?`;
+      if (!confirm(msg)) return;
       const r = await fetch('/api/train/run', { method: 'POST' });
       if (r.ok) {
         this.trainStatus.training_running = true;

@@ -22,16 +22,31 @@ TILES_DIR    = ROOT / "data" / "yolo_tiles_v3"
 DATASET_YAML = ROOT / "data" / "yolo_dataset_v3" / "data.yaml"
 MODELS_DIR   = ROOT / "models" / "yolo"
 TRAIN_LOG    = ROOT / "data" / "train_log.json"
+SETTINGS_PATH    = ROOT / "data" / "settings.json"
 PROGRESS_FILE    = MODELS_DIR / "barnacle_seg_v3" / "training_progress.json"
 METRICS_BEFORE   = MODELS_DIR / "barnacle_seg_v3" / "metrics_snapshot_before.json"
 
-# Species colors in BGR: class 0 = white barnacle (blue), class 1 = dark (orange)
-_SPECIES_BGR = {0: (178, 114, 0), 1: (0, 159, 230)}
 _DEFAULT_BGR = (180, 180, 180)
 
-# Matplotlib colours (RGB 0-1) matching the BGR above
-_SPECIES_MPL = {0: (0/255, 114/255, 178/255), 1: (230/255, 159/255, 0/255)}
-_SPECIES_LABEL = {0: "White barnacle", 1: "Dark barnacle"}
+
+def _load_species_meta() -> tuple[dict, dict, dict]:
+    """Return (bgr_map, mpl_map, label_map) keyed by YOLO class index (species_id - 1)."""
+    try:
+        s = json.loads(SETTINGS_PATH.read_text())
+        active = [sp for sp in s.get("species", []) if sp.get("active") and not sp.get("is_undifferentiated")]
+        bgr, mpl, label = {}, {}, {}
+        for i, sp in enumerate(active):
+            h = sp.get("display_color_hex", "#888888").lstrip("#")
+            r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+            bgr[i] = (b, g, r)
+            mpl[i] = (r / 255, g / 255, b / 255)
+            label[i] = sp.get("name", f"Class {i}")
+        return bgr, mpl, label
+    except Exception:
+        return {0: (178, 114, 0)}, {0: (0/255, 114/255, 178/255)}, {0: "Barnacle"}
+
+
+_SPECIES_BGR, _SPECIES_MPL, _SPECIES_LABEL = _load_species_meta()
 
 
 def _build_batch_image(batch_index: int, grid: int = 4, tile_px: int = 256) -> bytes:
@@ -105,6 +120,121 @@ def _build_batch_image(batch_index: int, grid: int = 4, tile_px: int = 256) -> b
     if not ok:
         raise HTTPException(status_code=500, detail="Failed to encode batch image")
     return buf.tobytes()
+
+
+def _build_confusion_image() -> bytes:
+    """Two confusion matrix plots side by side (1×2 layout)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    _FALLBACK_DIRS = [
+        MODELS_DIR / "barnacle_seg_v3",
+        MODELS_DIR / "barnacle_seg_v3b",
+    ]
+    dark = "#1a1a2e"
+    text_col = "#e0e0e0"
+    border = "#2a3a5e"
+
+    PANELS = [
+        ("confusion_matrix_normalized.png", "Confusion Matrix (normalised)"),
+        ("confusion_matrix.png",            "Confusion Matrix (counts)"),
+    ]
+
+    panels = []
+    for fname, label in PANELS:
+        path = next((d / fname for d in _FALLBACK_DIRS if (d / fname).exists()), None)
+        if path is None:
+            continue
+        raw = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_COLOR)
+        if raw is None:
+            continue
+        panels.append((cv2.cvtColor(raw, cv2.COLOR_BGR2RGB), label))
+
+    if not panels:
+        raise HTTPException(status_code=404, detail="No confusion matrix PNGs found")
+
+    fig, axes = plt.subplots(1, len(panels), figsize=(10 * len(panels), 9))
+    fig.patch.set_facecolor(dark)
+    if len(panels) == 1:
+        axes = [axes]
+    for ax, (img, label) in zip(axes, panels):
+        ax.imshow(img)
+        ax.set_title(label, color=text_col, fontsize=13, pad=10)
+        ax.axis("off")
+        ax.set_facecolor(dark)
+        for spine in ax.spines.values():
+            spine.set_edgecolor(border)
+
+    fig.tight_layout(pad=1.0)
+    buf = io.BytesIO()
+    fig.savefig(buf, format="jpeg", dpi=110, bbox_inches="tight",
+                facecolor=dark, edgecolor="none")
+    plt.close(fig)
+    buf.seek(0)
+    return buf.read()
+
+
+def _build_curves_image() -> bytes:
+    """8 metric curves in a 4-row × 2-column layout (Mask then Box)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    _FALLBACK_DIRS = [
+        MODELS_DIR / "barnacle_seg_v3",
+        MODELS_DIR / "barnacle_seg_v3b",
+    ]
+    dark = "#1a1a2e"
+    text_col = "#e0e0e0"
+    border = "#2a3a5e"
+
+    PANELS = [
+        ("MaskF1_curve.png",  "Mask F1 Curve"),
+        ("MaskPR_curve.png",  "Mask PR Curve"),
+        ("MaskP_curve.png",   "Mask Precision"),
+        ("MaskR_curve.png",   "Mask Recall"),
+        ("BoxF1_curve.png",   "Box F1 Curve"),
+        ("BoxPR_curve.png",   "Box PR Curve"),
+        ("BoxP_curve.png",    "Box Precision"),
+        ("BoxR_curve.png",    "Box Recall"),
+    ]
+
+    panels = []
+    for fname, label in PANELS:
+        path = next((d / fname for d in _FALLBACK_DIRS if (d / fname).exists()), None)
+        if path is None:
+            continue
+        raw = cv2.imdecode(np.fromfile(str(path), dtype=np.uint8), cv2.IMREAD_COLOR)
+        if raw is None:
+            continue
+        panels.append((cv2.cvtColor(raw, cv2.COLOR_BGR2RGB), label))
+
+    if not panels:
+        raise HTTPException(status_code=404, detail="No curve PNGs found")
+
+    ncols = 2
+    nrows = (len(panels) + 1) // 2
+    fig, axes = plt.subplots(nrows, ncols, figsize=(14, 7 * nrows))
+    fig.patch.set_facecolor(dark)
+    ax_flat = axes.flat if hasattr(axes, "flat") else [axes]
+    for i, ax in enumerate(ax_flat):
+        ax.set_facecolor(dark)
+        ax.axis("off")
+        for spine in ax.spines.values():
+            spine.set_edgecolor(border)
+        if i < len(panels):
+            img, label = panels[i]
+            ax.imshow(img)
+            ax.set_title(label, color=text_col, fontsize=13, pad=10)
+
+    fig.tight_layout(pad=1.0)
+    buf = io.BytesIO()
+    fig.savefig(buf, format="jpeg", dpi=110, bbox_inches="tight",
+                facecolor=dark, edgecolor="none")
+    plt.close(fig)
+    buf.seek(0)
+    return buf.read()
 
 
 def _build_labels_image() -> bytes:
@@ -580,6 +710,8 @@ _SAFE_ARTIFACTS = {
     "train_batch0.jpg",
     "train_batch1.jpg",
     "train_batch2.jpg",
+    "confusion_matrices.jpg",
+    "metric_curves.jpg",
 }
 
 
@@ -599,9 +731,21 @@ def get_artifact(filename: str):
         content = _build_labels_image()
         return Response(content=content, media_type="image/jpeg",
                         headers={"Cache-Control": "no-cache"})
+    if filename == "confusion_matrices.jpg":
+        content = _build_confusion_image()
+        return Response(content=content, media_type="image/jpeg",
+                        headers={"Cache-Control": "no-cache"})
+    if filename == "metric_curves.jpg":
+        content = _build_curves_image()
+        return Response(content=content, media_type="image/jpeg",
+                        headers={"Cache-Control": "no-cache"})
 
-    path = MODELS_DIR / "barnacle_seg_v3" / filename
-    if not path.exists():
+    _FALLBACK_DIRS = [
+        MODELS_DIR / "barnacle_seg_v3",
+        MODELS_DIR / "barnacle_seg_v3b",
+    ]
+    path = next((d / filename for d in _FALLBACK_DIRS if (d / filename).exists()), None)
+    if path is None:
         raise HTTPException(status_code=404, detail=f"{filename} not yet generated")
     media = "image/png" if filename.endswith(".png") else "image/jpeg"
     return Response(content=path.read_bytes(), media_type=media,
@@ -611,15 +755,38 @@ def get_artifact(filename: str):
 @router.get("/artifacts")
 def list_artifacts():
     """Return which artifact files are currently available."""
-    run_dir = MODELS_DIR / "barnacle_seg_v3"
+    _FALLBACK_DIRS = [
+        MODELS_DIR / "barnacle_seg_v3",
+        MODELS_DIR / "barnacle_seg_v3b",
+    ]
     _TILE_GENERATED = {"train_batch0.jpg", "train_batch1.jpg", "train_batch2.jpg", "labels.jpg"}
+    # Individual PNGs folded into composite cards (confusion_matrices.jpg / metric_curves.jpg)
+    _DIAGNOSTIC_PNGS = {
+        "confusion_matrix.png", "confusion_matrix_normalized.png",
+        "PR_curve.png", "F1_curve.png", "P_curve.png", "R_curve.png",
+        "BoxPR_curve.png", "BoxF1_curve.png", "BoxP_curve.png", "BoxR_curve.png",
+        "MaskPR_curve.png", "MaskF1_curve.png", "MaskP_curve.png", "MaskR_curve.png",
+    }
     tiles_exist = (TILES_DIR / "images" / "train").exists()
     available = []
+    confusion_added = False
+    curves_added = False
     for f in _SAFE_ARTIFACTS:
-        if f in _TILE_GENERATED:
+        if f in _DIAGNOSTIC_PNGS:
+            if not confusion_added and f in {"confusion_matrix.png", "confusion_matrix_normalized.png"}:
+                if any((d / f).exists() for d in _FALLBACK_DIRS):
+                    available.append("confusion_matrices.jpg")
+                    confusion_added = True
+            elif not curves_added and f not in {"confusion_matrix.png", "confusion_matrix_normalized.png"}:
+                if any((d / f).exists() for d in _FALLBACK_DIRS):
+                    available.append("metric_curves.jpg")
+                    curves_added = True
+        elif f in {"confusion_matrices.jpg", "metric_curves.jpg"}:
+            pass  # handled via _DIAGNOSTIC_PNGS loop above
+        elif f in _TILE_GENERATED:
             if tiles_exist:
                 available.append(f)
-        elif (run_dir / f).exists():
+        elif any((d / f).exists() for d in _FALLBACK_DIRS):
             available.append(f)
     return {"available": sorted(available)}
 

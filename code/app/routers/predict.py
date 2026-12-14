@@ -59,8 +59,15 @@ def trigger_prediction(
     img = db.query(Image).filter(Image.id == image_id).first()
     if not img:
         raise HTTPException(status_code=404, detail="Image not found")
-    if img.processing_status == "processing":
+    if img.processing_status and img.processing_status.startswith("processing"):
         raise HTTPException(status_code=409, detail="Prediction already running for this image")
+
+    has_imported = db.query(Annotation).filter_by(image_id=image_id, source="imported").first()
+    if has_imported:
+        raise HTTPException(
+            status_code=409,
+            detail="This plate has imported (hand-annotated) annotations. Detection would duplicate them. Use the imported annotations directly."
+        )
 
     img.processing_status = "processing"
     db.commit()
@@ -273,6 +280,8 @@ def _run_prediction(image_id: int):
         species_list = settings["species"]
 
         # 1. Plate segmentation
+        img.processing_status = "processing:plate"
+        db.commit()
         plate_cfg = settings.get("plate", {})
         try:
             seg = segment_plate(
@@ -327,6 +336,8 @@ def _run_prediction(image_id: int):
                 px_per_mm = geom.px_per_mm
                 affine_tf = json.loads(geom.affine_transform_json) if geom.affine_transform_json else None
 
+                img.processing_status = "processing:barnacles"
+                db.commit()
                 try:
                     detections = detect_barnacles(
                         img_path=img_path,

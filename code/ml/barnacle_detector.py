@@ -5,7 +5,7 @@ Pipeline per image:
   1. Build a tile grid covering the plate interior
   2. For each tile: run SAM2AutomaticMaskGenerator, filter masks
   3. Stitch tile results with bounding-box IoU NMS
-  4. Classify species (HSV) or flag as uncertain
+  4. Assign species from YOLO class map; flag uncertain only for unknown classes
   5. Apply perspective transform to get mm coordinates
 
 Usage (from code, after the SAM2 model is loaded):
@@ -25,8 +25,6 @@ from typing import Optional
 
 import cv2
 import numpy as np
-
-from code.ml.species_classifier import classify_barnacle, suggest_species
 
 logger = logging.getLogger(__name__)
 
@@ -186,21 +184,7 @@ ROOT_DIR = Path(__file__).parent.parent.parent
 YOLO_BEST = ROOT_DIR / "models" / "yolo" / "barnacle_seg_best.pt"
 
 # ---------------------------------------------------------------------------
-# ResNet species classifier — lazy singleton
-# ---------------------------------------------------------------------------
-
-# Inference constants matching the training script
-_CNN_CROP_HALF = 24        # 48 px crop → half-width = 24
-_CNN_MODEL_INPUT = 64      # crops are resized to 64×64 before the network
-_CNN_IMAGENET_MEAN = (0.485, 0.456, 0.406)
-_CNN_IMAGENET_STD  = (0.229, 0.224, 0.225)
-_CNN_BATCH_SIZE = 256
-
-_cnn_model = None
-_cnn_device: Optional[str] = None
-
-# ---------------------------------------------------------------------------
-# YOLO model — lazy singleton (mirrors the CNN classifier pattern)
+# YOLO model — lazy singleton
 # ---------------------------------------------------------------------------
 
 _yolo_model = None
@@ -223,137 +207,6 @@ def _load_yolo_model(weights: Path):
     _yolo_weights_path = weights_str
     logger.info("YOLO model loaded from %s", weights_str)
     return _yolo_model
-
-
-def _load_cnn_classifier(settings: dict):
-    """
-    Lazily load the ResNet-18 species classifier.
-
-    Returns (model, device) if the checkpoint exists, (None, None) otherwise.
-    The model is cached as a module-level singleton so it is loaded only once.
-    """
-    global _cnn_model, _cnn_device
-    if _cnn_model is not None:
-        return _cnn_model, _cnn_device
-
-    clf_cfg = settings.get("species_classifier", {})
-    rel_path = clf_cfg.get(
-        "species_classifier_path",
-        "models/species_classifier/best_crop48px.pth",
-    )
-    ckpt_path = ROOT_DIR / rel_path
-
-    if not ckpt_path.exists():
-        logger.warning(
-            "Species classifier checkpoint not found at %s. "
-            "Falling back to YOLO confidence threshold for species_uncertain.",
-            ckpt_path,
-        )
-        return None, None
-
-    import torch
-    import torchvision.models as models_tv
-
-    device = (
-        "mps" if torch.backends.mps.is_available()
-        else ("cuda" if torch.cuda.is_available() else "cpu")
-    )
-
-    m = models_tv.resnet18()
-    m.fc = torch.nn.Linear(m.fc.in_features, 2)
-    m.load_state_dict(torch.load(str(ckpt_path), map_location=device))
-    m.to(device)
-    m.eval()
-
-    _cnn_model = m
-    _cnn_device = device
-    logger.info("Species classifier loaded from %s (device=%s)", ckpt_path, device)
-    return _cnn_model, _cnn_device
-
-
-def _apply_cnn_uncertainty(
-    detections: list,
-    img_bgr: np.ndarray,
-    cnn_model,
-    cnn_device: str,
-) -> list:
-    """
-    For each detection, extract a 48 px crop centred on the centroid,
-    run the ResNet classifier, and set species_uncertain based on whether
-    the CNN prediction agrees with YOLO's species assignment.
-
-    Detections are processed in batches of _CNN_BATCH_SIZE for efficiency.
-    Out-of-bounds detections keep their existing species_uncertain flag.
-
-    CNN class mapping (matches training):
-      class 0 = White barnacle = species_id 1
-      class 1 = Dark  barnacle = species_id 2
-    """
-    if not detections:
-        return detections
-
-    import torch
-
-    img_h, img_w = img_bgr.shape[:2]
-    mean_t = torch.tensor(_CNN_IMAGENET_MEAN, dtype=torch.float32)[:, None, None]
-    std_t  = torch.tensor(_CNN_IMAGENET_STD,  dtype=torch.float32)[:, None, None]
-
-    # Build list of (detection_index, tensor) for valid crops
-    crop_entries: list[tuple[int, "torch.Tensor"]] = []
-    for i, det in enumerate(detections):
-        cx = int(round(det.centroid_x_px))
-        cy = int(round(det.centroid_y_px))
-        x0 = cx - _CNN_CROP_HALF
-        y0 = cy - _CNN_CROP_HALF
-        x1 = x0 + 2 * _CNN_CROP_HALF
-        y1 = y0 + 2 * _CNN_CROP_HALF
-        if x0 < 0 or y0 < 0 or x1 > img_w or y1 > img_h:
-            continue  # out-of-bounds: keep existing flag
-        crop_bgr = img_bgr[y0:y1, x0:x1].copy()
-        # Resize to model input size (48→64)
-        if 2 * _CNN_CROP_HALF != _CNN_MODEL_INPUT:
-            crop_bgr = cv2.resize(
-                crop_bgr,
-                (_CNN_MODEL_INPUT, _CNN_MODEL_INPUT),
-                interpolation=cv2.INTER_LINEAR,
-            )
-        # BGR→RGB, uint8→float, normalise
-        crop_rgb = crop_bgr[:, :, ::-1].copy()
-        t = torch.from_numpy(crop_rgb).float().div(255.0).permute(2, 0, 1)
-        t = (t - mean_t) / std_t
-        crop_entries.append((i, t))
-
-    if not crop_entries:
-        return detections
-
-    # Inference in batches
-    det_to_cnn_cls: dict[int, int] = {}
-    for chunk_start in range(0, len(crop_entries), _CNN_BATCH_SIZE):
-        chunk = crop_entries[chunk_start : chunk_start + _CNN_BATCH_SIZE]
-        indices = [item[0] for item in chunk]
-        tensors = [item[1] for item in chunk]
-        x = torch.stack(tensors).to(cnn_device)
-        with torch.no_grad():
-            preds = cnn_model(x).argmax(dim=1).cpu().tolist()
-        for idx, cls in zip(indices, preds):
-            det_to_cnn_cls[idx] = cls
-
-    # Apply disagreement flag
-    # species_id 1 (White) → CNN class 0; species_id 2 (Dark) → CNN class 1
-    for i, det in enumerate(detections):
-        if i not in det_to_cnn_cls:
-            continue  # out-of-bounds, keep existing flag
-        cnn_cls = det_to_cnn_cls[i]
-        if det.species_id is None:
-            det.species_uncertain = True
-        elif det.species_id not in (1, 2):
-            # Undifferentiated (species_id=0) or unknown: leave species_uncertain unchanged
-            continue
-        else:
-            yolo_expected_cnn_cls = det.species_id - 1  # 1→0, 2→1
-            det.species_uncertain = (cnn_cls != yolo_expected_cnn_cls)
-
-    return detections
 
 
 def _common_post_process(
@@ -425,8 +278,10 @@ def _common_post_process(
             uncertain = raw.get("species_uncertain", False)
             candidates = []  # YOLO class is already a candidate; HSV re-scoring not needed
         else:
-            species_id, uncertain, _ = classify_barnacle(img_bgr, polygon, species_list)
-            candidates = suggest_species(img_bgr, polygon, species_list) if uncertain else []
+            # No species assigned (SAM2 path): leave unclassified for manual review.
+            species_id = None
+            uncertain = True
+            candidates = []
 
         all_detections.append(BarnacleDetection(
             centroid_x_px=cx_px,
@@ -450,10 +305,9 @@ def _common_post_process(
     cross_tile_iou = det_cfg.get("yolo_iou_threshold", 0.3)
     final = _nms(all_detections, iou_threshold=cross_tile_iou)
 
-    # CNN species classifier is skipped: with a single-class model (nc=1) there
-    # is only one species, so CNN disagreement is not meaningful.  The
-    # confidence-threshold species_uncertain flag set in _detect_yolo is
-    # sufficient to queue low-confidence detections for manual review.
+    # With a single-class model (nc=1) all detections are assigned species_id=1;
+    # species_uncertain is only set for genuinely unknown YOLO classes (never in
+    # normal operation).
 
     return final
 
@@ -531,11 +385,11 @@ def _detect_yolo(
                 conf = float(box.conf.item())
 
                 species_id = yolo_cls_to_species_id.get(yolo_cls)
-                # Flag as species_uncertain if:
-                #   (a) YOLO class is unknown (species_id=None) — will fall back to HSV classifier, or
-                #   (b) confidence is below the species_uncertain_threshold — YOLO assigned a class
-                #       but the call is borderline; a human should confirm the species.
-                uncertain = (yolo_cls not in yolo_cls_to_species_id) or (conf < species_uncertain_threshold)
+                # Flag uncertain only when the YOLO class is not in the class map (genuinely
+                # unknown). With a single-class model there is no species to disambiguate,
+                # so confidence-based uncertainty is not used — it would just flood the
+                # confirmation queue with no actionable choice for the reviewer.
+                uncertain = yolo_cls not in yolo_cls_to_species_id
                 raw_detections.append({
                     "cx_px": cx_px,
                     "cy_px": cy_px,

@@ -27,7 +27,7 @@ source .venv/bin/activate
 
 # 3. Pull YOLO model weights via Git LFS; download SAM2 weights and training data
 git lfs pull
-python scripts/download_assets.py
+python3 scripts/download_assets.py
 
 # 4. Launch the server
 uvicorn code.app.main:app --reload
@@ -47,9 +47,9 @@ On the full-resolution image the reviewer can also add barnacles the detector mi
 
 A second reviewer can enable blind review mode, which hides all existing predictions so they can annotate from scratch independently. The reviewer's ID is recorded per annotation, making later comparison between reviewers straightforward.
 
-For each plate, a grid of every detected barnacle crop is saved to `data/species_classifier_diagnostics/`. Scanning this contact sheet is a quick way to spot missed barnacles or false detections at a glance.
+The **Barnacle Classifications** page provides a companion individual-level workflow: browse close-up crops of every detected barnacle, click **Keep** to confirm a true positive, or **Delete** to remove a false positive. A source filter lets you restrict the view to imported annotations, model detections, or manually added dots. Any Keep/Delete actions are saved immediately and reflected when the plate is next opened in the Review page.
 
-Once enough plates have been marked reviewed (default: 10, set by `active_learning.min_reviewed_images`), the Training page unlocks a "Start retraining" button. After retraining, a before/after metrics table lets the researcher compare the new model against the previous one. If the new model performs better, its weights become active immediately without a server restart. This detect → review → retrain cycle is how the model improves progressively as more plate images are added to the database.
+Once enough plates have been marked reviewed at the plate level (default: 10, set by `active_learning.min_reviewed_images`), the Training page unlocks a **Start Retraining** button. Keep and Delete actions made on the Barnacle Classifications page count toward retraining once the corresponding plate is marked reviewed. A blue nudge banner on the Barnacle Classifications page indicates how many plates are ready for plate-level review. After retraining, a before/after metrics table lets the researcher compare the new model against the previous one; updated weights are reloaded without a server restart.
 
 ## Re-training
 

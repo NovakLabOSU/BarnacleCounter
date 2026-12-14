@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 BarnacleCounter setup script.
-Run once after cloning: python scripts/setup.py
+Run once after cloning: python3 scripts/setup.py
 """
 import platform
 import subprocess
@@ -134,7 +134,8 @@ def main():
 
     print("\n✓ Setup complete. Start the app with:\n")
     print("    source .venv/bin/activate")
-    print("    cd code && uvicorn app.main:app --reload\n")
+    print("    python3 scripts/download_assets.py")
+    print("    uvicorn code.app.main:app --reload\n")
 
 
 if __name__ == "__main__":
