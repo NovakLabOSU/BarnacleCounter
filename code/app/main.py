@@ -27,9 +27,9 @@ async def _lifespan(app: FastAPI):
     if not SETTINGS_PATH.exists():
         defaults = {
             "plate": {
-                "width_mm": None,
+                "width_mm": 104,
                 "height_mm": None,
-                "washer_diameter_mm": None,
+                "washer_diameter_mm": 32,
                 "edge_exclusion_margin_mm": 0.0,
             },
             "detection": {

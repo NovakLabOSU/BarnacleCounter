@@ -1,9 +1,9 @@
 {
   "app_version": "0.1.0",
   "plate": {
-    "width_mm": null,
+    "width_mm": 104,
     "height_mm": null,
-    "washer_diameter_mm": null,
+    "washer_diameter_mm": 32,
     "edge_exclusion_margin_mm": 0
   },
   "detection": {
