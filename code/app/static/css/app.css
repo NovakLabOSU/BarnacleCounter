@@ -58,6 +58,19 @@ body {
 .nav-links a:hover { color: var(--text); background: var(--surface2); }
 .nav-links a.active { color: var(--primary); font-weight: 600; }
 
+.nav-close {
+  margin-left: auto;
+  background: #c0392b;
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  padding: 0.3rem 0.75rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: background var(--transition);
+}
+.nav-close:hover { background: #a93226; }
+
 /* ── Main content ── */
 main {
   max-width: 1400px;

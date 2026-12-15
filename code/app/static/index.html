@@ -21,6 +21,10 @@
     <a href="#" @click.prevent="page='settings'" :class="{active: page==='settings'}">Settings</a>
     <a href="#" @click.prevent="page='help'" :class="{active: page==='help'}">Help</a>
   </div>
+  <button class="nav-close"
+          @click="if (confirm('Close BarnacleCounter? Make sure any in-progress work is saved.')) { fetch('/api/shutdown', {method:'POST'}).finally(() => { document.body.innerHTML = '<div style=\'display:flex;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;color:#555\'>Server stopped. You can now run git push.</div>'; }) }">
+    Close App
+  </button>
 </nav>
 
 <!-- ===== IMAGES PAGE ===== -->
@@ -338,6 +342,9 @@
   <div class="page-header">
     <h1>Export</h1>
   </div>
+  <div class="upload-warning" style="margin-bottom:1rem">
+    Before running <code>git push</code>, use <strong>Close App</strong> in the nav bar to stop the server and release the database file.
+  </div>
   <div class="export-grid">
     <div class="export-card">
       <h3>Summary CSV</h3>
@@ -371,6 +378,20 @@
       <a :href="`/api/export/annotated-images.zip?treatment=${exportTreatment}&status=${exportStatus}`"
          class="btn btn-secondary">Download ZIP</a>
     </div>
+  </div>
+  <div class="help-note" style="margin-top:1.5rem">
+    <strong>Parsing plate IDs in R</strong> — the CSVs use <code>plate_id</code> (the filename stem) as the image identifier. To split it into experimental fields:
+    <pre style="margin:0.5rem 0 0;background:var(--surface2);padding:0.75rem;border-radius:4px;font-size:0.82rem;overflow-x:auto">library(tidyverse)
+df &lt;- read_csv("barnacles_summary.csv") |&gt;
+  mutate(
+    m              = str_match(plate_id, "^(\\d)([A-Z])([01])(\\d{1,2})([A-Z])$"),
+    trial          = as.integer(m[, 2]),
+    site_letter    = m[, 3],
+    treatment_code = as.integer(m[, 4]),
+    plate_num      = as.integer(m[, 5]),
+    placement      = m[, 6]
+  ) |&gt;
+  select(-m)</pre>
   </div>
 </main>
 
@@ -610,6 +631,9 @@
 
 <!-- ===== TRAINING PAGE ===== -->
 <main x-show="page==='training'" x-cloak x-effect="if (page === 'training') loadTrainStatus()">
+  <div class="upload-warning" style="margin-bottom:1rem">
+    Before running <code>git push</code>, use <strong>Close App</strong> in the nav bar to stop the server and release the database file.
+  </div>
   <div class="page-header">
     <h1>Training</h1>
     <button class="btn btn-primary"

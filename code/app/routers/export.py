@@ -50,7 +50,7 @@ def export_per_barnacle(
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow([
-        "plate_id", "trial", "site_letter", "treatment_code", "plate_num", "placement",
+        "plate_id",
         "annotation_id", "source",
         "species_id", "species_uncertain", "reviewer_confirmed",
         "centroid_x_px", "centroid_y_px",
@@ -61,7 +61,7 @@ def export_per_barnacle(
     for a in anns:
         img = a.image
         writer.writerow([
-            img.plate_id, img.trial, img.site_letter, img.treatment_code, img.plate_num, img.placement,
+            img.plate_id,
             a.id, a.source,
             a.species_id, a.species_uncertain, a.reviewer_confirmed,
             a.x_px, a.y_px,
@@ -102,7 +102,7 @@ def export_summary(
     buf = io.StringIO()
     writer = csv.writer(buf)
     header = [
-        "plate_id", "trial", "site_letter", "treatment_code", "plate_num", "placement",
+        "plate_id",
         "capture_date", "review_status", "quality_flag",
         "total_count", "uncertain_count",
         "plate_area_mm2", "washer_area_mm2", "effective_area_mm2",
@@ -124,7 +124,7 @@ def export_summary(
         eff_area_mm2 = geom.effective_area_mm2 if geom else None
 
         row = [
-            img.plate_id, img.trial, img.site_letter, img.treatment_code, img.plate_num, img.placement,
+            img.plate_id,
             img.capture_date.isoformat() if img.capture_date else "",
             img.review_status, img.quality_flag or False,
             total, uncertain,

@@ -1,5 +1,8 @@
 """BarnacleCounter FastAPI application entry point."""
 import json
+import os
+import signal
+import threading
 from pathlib import Path
 
 from contextlib import asynccontextmanager
@@ -83,5 +86,17 @@ app.include_router(predict.router,     prefix="/api/predict",      tags=["predic
 app.include_router(export.router,      prefix="/api/export",       tags=["export"])
 app.include_router(settings.router,    prefix="/api/settings",     tags=["settings"])
 app.include_router(train.router,       prefix="/api/train",         tags=["training"])
+
+@app.post("/api/shutdown")
+def shutdown():
+    """Gracefully shut down the server by sending SIGTERM after a short delay."""
+    def _send_sigterm():
+        import time
+        time.sleep(0.3)
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    threading.Thread(target=_send_sigterm, daemon=True).start()
+    return {"status": "shutting down"}
+
 
 app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")
