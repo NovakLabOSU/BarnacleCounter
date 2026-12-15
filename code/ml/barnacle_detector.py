@@ -319,9 +319,14 @@ def _detect_yolo(
     yolo_weights: Path,
     tile_size: int = 1024,
     stride: int = 512,
-    conf_thresh: float = 0.15,
 ) -> list[dict]:
-    """Phase B: run YOLO-seg tile by tile, return raw detection dicts."""
+    """Phase B: run YOLO-seg tile by tile, return raw detection dicts.
+
+    conf=0.05 is intentionally below the user's confidence_threshold so that
+    sub-threshold detections are stored in the DB as fn candidates for manual
+    review (Browse → 'Potential false negatives'). Filtering by
+    confidence_threshold is applied downstream in exports and counts.
+    """
     import torch
 
     det_cfg = settings.get("detection", {})
@@ -351,7 +356,7 @@ def _detect_yolo(
         results = model.predict(
             tile_bgr,
             imgsz=tile_size,
-            conf=conf_thresh,
+            conf=0.05,
             iou=iou_threshold,
             agnostic_nms=True,
             max_det=max_det,
@@ -443,11 +448,11 @@ def detect_barnacles(
     if weights is not None:
         # Phase B: YOLO-seg (primary once trained)
         raw = _detect_yolo(img_bgr, plate_corners, settings, weights,
-                           tile_size, stride, conf_thresh)
+                           tile_size, stride)
     elif amg is not None:
         # Phase A: SAM2 AMG (zero-shot fallback)
         raw = _detect_sam2_amg(img_bgr, plate_corners, settings, amg,
-                               tile_size, stride, conf_thresh)
+                               tile_size, stride, 0.05)
     else:
         raise ValueError("Must provide either yolo_weights or amg")
 
@@ -466,9 +471,14 @@ def _detect_sam2_amg(
     amg,
     tile_size: int,
     stride: int,
-    conf_thresh: float,
+    fn_floor: float,
 ) -> list[dict]:
-    """Phase A: SAM2 AMG per tile. Returns raw detection dicts."""
+    """Phase A: SAM2 AMG per tile. Returns raw detection dicts.
+
+    fn_floor=0.05 intentionally below the user's confidence_threshold so
+    sub-threshold detections are stored in the DB as fn candidates for review.
+    Filtering by confidence_threshold is applied downstream.
+    """
     det_cfg = settings.get("detection", {})
     min_area_px = det_cfg.get("min_barnacle_area_px", 150.0)
     max_area_px = det_cfg.get("max_barnacle_area_px", 30000.0)
@@ -495,7 +505,7 @@ def _detect_sam2_amg(
             stability = float(m["stability_score"])
             if area_px2 < min_area_px or area_px2 > max_area_px:
                 continue
-            if pred_iou < conf_thresh:
+            if pred_iou < fn_floor:
                 continue
             poly = _mask_to_polygon(m["segmentation"], (tx, ty))
             if poly is None or len(poly) < 3:

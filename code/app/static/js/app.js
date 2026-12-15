@@ -73,7 +73,7 @@ function app() {
     barnacleStats: { confirmed: 0, unconfirmed: 0 },
     barnacleFilter: { species_id: '', source: '', confirmed: '', image_id: '' },
     showAnnotations: true,
-    barnacleSort: 'confidence_asc',
+    barnacleSort: 'id_desc',
     barnacleGridOffset: 0,
     barnacleGridLoading: false,
     selectedBarnacle: null,
@@ -962,8 +962,17 @@ function app() {
         const params = new URLSearchParams({
           limit: 100,
           offset: this.barnacleGridOffset,
-          sort: this.barnacleSort,
         });
+        const thresh = this.settings?.detection?.confidence_threshold ?? 0.15;
+        if (this.barnacleSort === 'fp_candidates') {
+          params.set('sort', 'confidence_asc');
+          params.set('min_confidence', thresh);
+        } else if (this.barnacleSort === 'fn_candidates') {
+          params.set('sort', 'confidence_asc');
+          params.set('max_confidence', thresh);
+        } else {
+          params.set('sort', this.barnacleSort);
+        }
         if (this.barnacleFilter.species_id !== '') params.set('species_id', this.barnacleFilter.species_id);
         if (this.barnacleFilter.source !== '') params.set('source', this.barnacleFilter.source);
         if (this.barnacleFilter.confirmed !== '') params.set('confirmed', this.barnacleFilter.confirmed);
@@ -1066,7 +1075,7 @@ function app() {
 
     async startTraining() {
       const minReviewed = this.settings?.active_learning?.min_reviewed_images ?? 10;
-      const msg = `Retraining will REPLACE the current model (barnacle_seg_best.pt) with one trained on ${this.trainStatus.reviewed_images} reviewed image(s).\n\nIf the new model performs worse you will need to restore the previous weights manually.\n\nTraining may take several hours on CPU.\n\nProceed?`;
+      const msg = `Retraining will REPLACE the current model (barnacle_seg_best.pt) with one trained on ${this.trainStatus.reviewed_images} reviewed image(s) (${this.trainStatus.new_reviewed_images} new since last training).\n\nIf the new model performs worse you will need to restore the previous weights manually.\n\nTraining may take several hours on CPU.\n\nProceed?`;
       if (!confirm(msg)) return;
       const r = await fetch('/api/train/run', { method: 'POST' });
       if (r.ok) {

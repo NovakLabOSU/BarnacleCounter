@@ -1,6 +1,5 @@
 """Images router — upload, list, tile server, status updates."""
 import hashlib
-import json
 import re
 import shutil
 from datetime import datetime, timezone
@@ -15,11 +14,15 @@ from PIL import Image as PILImage
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from sqlalchemy import or_
+
 from code.data.database import Annotation, Image, PlateGeometry, SessionLocal, get_db
+from code.app.routers.utils import load_conf_threshold as _load_conf_threshold
 
 ROOT = Path(__file__).parent.parent.parent.parent
 IMAGES_DIR = ROOT / "images"
 IMAGES_DIR.mkdir(parents=True, exist_ok=True)
+
 
 router = APIRouter()
 
@@ -67,10 +70,15 @@ def list_images(
     if status:
         q = q.filter(Image.review_status == status)
     rows = q.order_by(Image.filename).all()
+    conf_thresh = _load_conf_threshold()
     result = []
     for img in rows:
-        ann_count = db.query(Annotation).filter_by(image_id=img.id).count()
-        uncertain = db.query(Annotation).filter_by(image_id=img.id, species_uncertain=True).count()
+        ann_count = db.query(Annotation).filter_by(image_id=img.id, flagged=False).filter(
+            or_(Annotation.confidence == None, Annotation.confidence >= conf_thresh)
+        ).count()
+        uncertain = db.query(Annotation).filter_by(image_id=img.id, species_uncertain=True, flagged=False).filter(
+            or_(Annotation.confidence == None, Annotation.confidence >= conf_thresh)
+        ).count()
         geom = db.query(PlateGeometry).filter_by(image_id=img.id).first()
         result.append(ImageSummary(
             id=img.id,
@@ -99,8 +107,13 @@ def get_image(image_id: int, db: Session = Depends(get_db)):
     img = db.query(Image).filter(Image.id == image_id).first()
     if not img:
         raise HTTPException(status_code=404, detail="Image not found")
-    ann_count = db.query(Annotation).filter_by(image_id=img.id).count()
-    uncertain = db.query(Annotation).filter_by(image_id=img.id, species_uncertain=True).count()
+    conf_thresh = _load_conf_threshold()
+    ann_count = db.query(Annotation).filter_by(image_id=img.id, flagged=False).filter(
+        or_(Annotation.confidence == None, Annotation.confidence >= conf_thresh)
+    ).count()
+    uncertain = db.query(Annotation).filter_by(image_id=img.id, species_uncertain=True, flagged=False).filter(
+        or_(Annotation.confidence == None, Annotation.confidence >= conf_thresh)
+    ).count()
     geom = db.query(PlateGeometry).filter_by(image_id=img.id).first()
     geom_dict = None
     if geom:

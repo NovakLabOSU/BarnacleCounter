@@ -15,10 +15,10 @@
     <a href="#" @click.prevent="page='images'" :class="{active: page==='images'}">Images</a>
     <a href="#" @click.prevent="page='annotate'" :class="{active: page==='annotate'}">Annotate</a>
     <a href="#" @click.prevent="page='review'" :class="{active: page==='review'}" x-show="currentImage">Review</a>
-    <a href="#" @click.prevent="page='export'" :class="{active: page==='export'}">Export</a>
     <a href="#" @click.prevent="page='barnacles'" :class="{active: page==='barnacles'}">Barnacles</a>
-    <a href="#" @click.prevent="page='settings'" :class="{active: page==='settings'}">Settings</a>
     <a href="#" @click.prevent="page='training'" :class="{active: page==='training'}">Training</a>
+    <a href="#" @click.prevent="page='export'" :class="{active: page==='export'}">Export</a>
+    <a href="#" @click.prevent="page='settings'" :class="{active: page==='settings'}">Settings</a>
     <a href="#" @click.prevent="page='help'" :class="{active: page==='help'}">Help</a>
   </div>
 </nav>
@@ -367,25 +367,9 @@
 
     <div class="export-card">
       <h3>Annotated Images ZIP</h3>
-      <p>Half-resolution PNG for each image with coloured barnacle overlays.</p>
+      <p>Full-resolution PNG for each image with coloured barnacle overlays.</p>
       <a :href="`/api/export/annotated-images.zip?treatment=${exportTreatment}&status=${exportStatus}`"
          class="btn btn-secondary">Download ZIP</a>
-    </div>
-
-    <div class="export-card">
-      <h3>Stratified Subsample CSV</h3>
-      <p>Reproducible stratified random sample (by placement, treatment, quality flag). Seed is fixed at 42.</p>
-      <div class="filter-row" style="align-items:center">
-        <label style="flex-direction:row;gap:0.5rem;align-items:center;color:var(--text)">
-          Fraction:
-          <input type="number" x-model.number="subsampleFraction"
-                 min="0.1" max="1.0" step="0.05"
-                 class="num-input" style="width:5rem">
-        </label>
-      </div>
-      <a :href="`/api/export/subsample.csv?fraction=${subsampleFraction}&treatment=${exportTreatment}&status=${exportStatus}`"
-         class="btn btn-primary" download
-         x-text="`Download stratified subsample (${Math.round(subsampleFraction * 100)}%)`"></a>
     </div>
   </div>
 </main>
@@ -423,12 +407,17 @@
       <label>Circularity threshold (0–1)
         <input type="number" step="0.05" x-model.number="settings.detection.circularity_threshold" class="num-input">
       </label>
+      <label>Max detections per tile
+        <input type="number" step="100" x-model.number="settings.detection.max_det" class="num-input"
+               title="YOLO silently drops the lowest-confidence candidates on a tile if this limit is exceeded. Raise it if dense plates seem to have missed barnacles.">
+      </label>
       <label>Confidence threshold (0–1)
-        <input type="number" step="0.05" x-model.number="settings.detection.confidence_threshold" class="num-input">
+        <input type="number" step="0.05" x-model.number="settings.detection.confidence_threshold" class="num-input"
+               title="Detections above this value are counted as barnacles. Detections below it (down to 0.05) are stored as potential false negatives and visible via the Barnacle Classifications sort filter.">
       </label>
       <label>Species uncertain threshold (0–1)
         <input type="number" step="0.05" x-model.number="settings.detection.species_uncertain_threshold" class="num-input"
-               title="Detections with confidence below this value are flagged for species confirmation. Separate from confidence_threshold (which filters non-detections).">
+               title="Detections with confidence below this value are flagged for species confirmation. Separate from confidence_threshold.">
       </label>
     </section>
 
@@ -535,10 +524,12 @@
       </template>
     </select>
     <select x-model="barnacleSort" @change="barnacleGridOffset=0; loadBarnacleGrid()" class="filter-select">
-      <option value="confidence_asc">Low confidence first</option>
       <option value="id_desc">Most recent first</option>
+      <option value="confidence_asc">Low confidence first</option>
+      <option value="fp_candidates">Potential false positives (low confidence detections)</option>
+      <option value="fn_candidates">Potential false negatives (sub-threshold detections)</option>
     </select>
-    <button class="btn btn-secondary" @click="barnacleGridOffset=0; barnacleFilter={species_id:'',source:'',confirmed:'',image_id:''}; barnacleSort='confidence_asc'; loadBarnacleGrid()">Reset</button>
+    <button class="btn btn-secondary" @click="barnacleGridOffset=0; barnacleFilter={species_id:'',source:'',confirmed:'',image_id:''}; barnacleSort='id_desc'; loadBarnacleGrid()">Reset</button>
   </div>
 
   <!-- Crop grid -->
@@ -622,8 +613,8 @@
   <div class="page-header">
     <h1>Training</h1>
     <button class="btn btn-primary"
-            :disabled="trainStatus.training_running || trainStatus.reviewed_images < (settings?.active_learning?.min_reviewed_images ?? 10)"
-            :title="trainStatus.reviewed_images < (settings?.active_learning?.min_reviewed_images ?? 10) ? `Locked until ${settings?.active_learning?.min_reviewed_images ?? 10} images are reviewed (${trainStatus.reviewed_images} so far)` : ''"
+            :disabled="trainStatus.training_running || trainStatus.new_reviewed_images < (settings?.active_learning?.min_reviewed_images ?? 10)"
+            :title="trainStatus.new_reviewed_images < (settings?.active_learning?.min_reviewed_images ?? 10) ? `Locked until ${settings?.active_learning?.min_reviewed_images ?? 10} new plates reviewed since last training (${trainStatus.new_reviewed_images} so far)` : ''"
             @click="startTraining()">
       <span x-show="trainStatus.training_running">Training…</span>
       <span x-show="!trainStatus.training_running">Re-train Model</span>
@@ -632,9 +623,9 @@
 
   <div class="train-status-grid" x-show="trainStatus">
 
-    <div class="stat-card" :class="trainStatus.reviewed_images >= (settings?.active_learning?.min_reviewed_images ?? 10) ? 'good' : 'warn'">
-      <div class="stat-value" x-text="(trainStatus.reviewed_images ?? '—') + ' / ' + (settings?.active_learning?.min_reviewed_images ?? 10)"></div>
-      <div class="stat-label">Reviewed images (min to retrain)</div>
+    <div class="stat-card" :class="trainStatus.new_reviewed_images >= (settings?.active_learning?.min_reviewed_images ?? 10) ? 'good' : 'warn'">
+      <div class="stat-value" x-text="(trainStatus.new_reviewed_images ?? '—') + ' / ' + (settings?.active_learning?.min_reviewed_images ?? 10)"></div>
+      <div class="stat-label">New plates reviewed since last training</div>
     </div>
 
     <div class="stat-card" :class="trainStatus.model_exists ? 'good' : 'warn'">
@@ -933,8 +924,10 @@
           <li><strong>Unconfirmed only</strong> — shows only barnacles not yet individually verified with Keep. Use this to work through model detections systematically.</li>
           <li><strong>Confirmed only</strong> — shows barnacles already verified.</li>
           <li><strong>Source filter</strong> — restrict to <em>Imported</em> (hand-placed dots from original annotations), <em>Detected</em> (model predictions), or <em>Manual</em> (dots added during review).</li>
-          <li><strong>Low confidence first</strong> (sort) — lowest model confidence score first. Use this to prioritise the most ambiguous detections.</li>
           <li><strong>Most recent first</strong> (sort) — reverse order of database entry; useful for reviewing recently detected barnacles.</li>
+          <li><strong>Low confidence first</strong> (sort) — all detections sorted by confidence ascending; lowest-certainty calls first.</li>
+          <li><strong>Potential false positives</strong> (sort) — detections <em>above</em> the confidence threshold sorted by confidence ascending. These are barnacles the model counted but is least sure about — worth checking first to catch mistaken detections.</li>
+          <li><strong>Potential false negatives</strong> (sort) — detections <em>below</em> the confidence threshold (sub-threshold candidates the model nearly counted). These are cases the model skipped; reviewing them may reveal barnacles that were missed.</li>
         </ul>
       </div>
     </div>
@@ -949,8 +942,7 @@
         <ul>
           <li><strong>Summary CSV</strong> — one row per plate with counts, densities, and areas by species. Apply treatment, review status, and date range filters before downloading.</li>
           <li><strong>Per-Barnacle CSV</strong> — one row per individual with position in mm from the top-left of the effective plate area, area, species, and model confidence. Formatted for direct import into R.</li>
-          <li><strong>Annotated Images ZIP</strong> — half-resolution PNG for each plate with coloured barnacle overlays.</li>
-          <li><strong>Stratified Subsample CSV</strong> — a reproducible random subsample stratified by placement and treatment, useful for independent manual recounting.</li>
+          <li><strong>Annotated Images ZIP</strong> — full-resolution PNG for each plate with coloured barnacle overlays.</li>
         </ul>
         <p>Coordinates in the per-barnacle CSV are in mm from the top-left corner of the effective
            plate area (after washer and edge exclusion).</p>
@@ -973,7 +965,13 @@
           plate rim.
         </p>
         <h3>Detection</h3>
-        <p>Adjust the confidence threshold (lower = more detections, more false positives), minimum and maximum barnacle area, and the maximum number of detections per image.</p>
+        <ul>
+          <li><strong>Min / Max barnacle area (mm²)</strong> — size bounds applied after detection. Candidates outside this range are discarded before being stored.</li>
+          <li><strong>Max detections per tile</strong> — YOLO processes the plate in overlapping 1024×1024 tiles and silently drops the lowest-confidence candidates on any single tile that exceeds this limit. The default (1500) is generous for typical barnacle densities, but raise it if dense plates appear to have missed barnacles near the tile limit.</li>
+          <li><strong>Circularity threshold (0–1)</strong> — how round a detected shape must be to qualify as a barnacle. Computed as 4π·area / perimeter²; a perfect circle scores 1.0. Lower values admit more elongated or irregular shapes.</li>
+          <li><strong>Confidence threshold (0–1)</strong> — the dividing line between a counted detection and a sub-threshold candidate. Detections above this value are stored as barnacles; detections between 0.05 and this value are stored as potential false negatives and visible via the Barnacle Classifications sort filter. The F1 curve on the Training page shows the optimal value for the current model.</li>
+          <li><strong>Species uncertain threshold (0–1)</strong> — detections with confidence below this value are flagged for species confirmation in the Barnacle Classifications view. Operates independently of the confidence threshold.</li>
+        </ul>
         <h3>Species</h3>
         <p>Each species has a name and a display colour. The order here determines which keyboard key (1, 2, …) selects that species on the canvas.</p>
       </div>

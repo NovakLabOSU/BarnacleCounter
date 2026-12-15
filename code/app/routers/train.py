@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -23,10 +24,26 @@ DATASET_YAML = ROOT / "data" / "yolo_dataset_v3" / "data.yaml"
 MODELS_DIR   = ROOT / "models" / "yolo"
 TRAIN_LOG    = ROOT / "data" / "train_log.json"
 SETTINGS_PATH    = ROOT / "data" / "settings.json"
-PROGRESS_FILE    = MODELS_DIR / "barnacle_seg_v3" / "training_progress.json"
-METRICS_BEFORE   = MODELS_DIR / "barnacle_seg_v3" / "metrics_snapshot_before.json"
+PROGRESS_FILE    = MODELS_DIR / "training_progress.json"
+METRICS_BEFORE   = MODELS_DIR / "metrics_snapshot_before.json"
 
 _DEFAULT_BGR = (180, 180, 180)
+
+
+_RUN_NAME_RE = re.compile(r'^barnacle_seg_\d{8}_\d{6}$')
+
+
+def _all_run_dirs() -> list[Path]:
+    """Return timestamped YOLO training run dirs, newest first."""
+    if not MODELS_DIR.exists():
+        return []
+    return sorted(
+        (d for d in MODELS_DIR.iterdir()
+         if d.is_dir() and (d / "args.yaml").exists()
+         and _RUN_NAME_RE.match(d.name)),
+        key=lambda d: d.name,
+        reverse=True,
+    )
 
 
 def _load_species_meta() -> tuple[dict, dict, dict]:
@@ -128,10 +145,7 @@ def _build_confusion_image() -> bytes:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    _FALLBACK_DIRS = [
-        MODELS_DIR / "barnacle_seg_v3",
-        MODELS_DIR / "barnacle_seg_v3b",
-    ]
+    _FALLBACK_DIRS = _all_run_dirs()
     dark = "#1a1a2e"
     text_col = "#e0e0e0"
     border = "#2a3a5e"
@@ -181,10 +195,7 @@ def _build_curves_image() -> bytes:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    _FALLBACK_DIRS = [
-        MODELS_DIR / "barnacle_seg_v3",
-        MODELS_DIR / "barnacle_seg_v3b",
-    ]
+    _FALLBACK_DIRS = _all_run_dirs()
     dark = "#1a1a2e"
     text_col = "#e0e0e0"
     border = "#2a3a5e"
@@ -432,8 +443,13 @@ def training_status(db: Session = Depends(get_db)):
         except Exception:
             pass
 
+    reviewed_at_last_train = log.get("reviewed_at_last_train", 0)
+    new_reviewed = max(0, reviewed - reviewed_at_last_train)
+
     return {
         "reviewed_images": reviewed,
+        "new_reviewed_images": new_reviewed,
+        "reviewed_at_last_train": reviewed_at_last_train,
         "training_running": _training_running,
         "model_exists": best_pt.exists(),
         "tiles_dataset_exists": tiles_exist,
@@ -485,11 +501,12 @@ def _training_pipeline(model: str, epochs: int, batch: int):
 
     try:
         # ── Preserve pre-training metrics for before/after comparison ──────
-        results_csv = MODELS_DIR / "barnacle_seg_v3" / "results.csv"
-        if results_csv.exists():
+        _prev_run_dirs = _all_run_dirs()
+        results_csv = _prev_run_dirs[0] / "results.csv" if _prev_run_dirs else None
+        if results_csv and results_csv.exists():
             try:
                 shutil.copy2(str(results_csv),
-                             str(MODELS_DIR / "barnacle_seg_v3" / "results_before_retrain.csv"))
+                             str(results_csv.parent / "results_before_retrain.csv"))
                 rows: list = []
                 with open(results_csv) as _f:
                     rows = list(csv.DictReader(_f))
@@ -519,6 +536,13 @@ def _training_pipeline(model: str, epochs: int, batch: int):
             "timestamp": datetime.now().isoformat(),
         }))
 
+        # Snapshot reviewed count before training begins so images reviewed during
+        # training register as new for the next cycle (not absorbed into the baseline).
+        with SessionLocal() as _snap_db:
+            _reviewed_at_train_start = _snap_db.query(Image).filter(
+                Image.review_status.in_(["reviewed", "confirmed_zero"])
+            ).count()
+
         # Step 1: prepare tiles (regenerate to include any new images)
         print("Step 1/3: Preparing training tiles…")
         result = subprocess.run(
@@ -539,10 +563,11 @@ def _training_pipeline(model: str, epochs: int, batch: int):
         from code.ml.trainer import train_yolov8_seg, validate_yolov8_seg
 
         t0 = time.time()
+        run_name = f"barnacle_seg_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
         best_pt = train_yolov8_seg(
             dataset_yaml=DATASET_YAML,
             base_model=model,
-            output_name="barnacle_seg_v3",
+            output_name=run_name,
             epochs=epochs,
             batch=batch,
             progress_file=PROGRESS_FILE,
@@ -565,6 +590,7 @@ def _training_pipeline(model: str, epochs: int, batch: int):
             "epochs": epochs,
             "train_time_s": train_time_s,
             "metrics": metrics,
+            "reviewed_at_last_train": _reviewed_at_train_start,
         }
         TRAIN_LOG.write_text(json.dumps(log, indent=2))
         print("Training complete:", json.dumps(metrics, indent=2))
@@ -581,7 +607,7 @@ def _training_pipeline(model: str, epochs: int, batch: int):
 
         # Promote the new best weights so detect.py / predict.py always use the
         # most recently trained checkpoint.
-        new_best = MODELS_DIR / "barnacle_seg_v3" / "weights" / "best.pt"
+        new_best = MODELS_DIR / run_name / "weights" / "best.pt"
         canonical = MODELS_DIR / "barnacle_seg_best.pt"
         if new_best.exists():
             shutil.copy2(str(new_best), str(canonical))
@@ -617,8 +643,9 @@ def get_metrics():
             pass
 
     # Also read live results.csv from the most recent training run
-    results_csv = MODELS_DIR / "barnacle_seg_v3" / "results.csv"
-    if results_csv.exists():
+    _run_dirs = _all_run_dirs()
+    results_csv = next((d / "results.csv" for d in _run_dirs if (d / "results.csv").exists()), None)
+    if results_csv is not None:
         try:
             import csv
             rows = []
@@ -740,11 +767,7 @@ def get_artifact(filename: str):
         return Response(content=content, media_type="image/jpeg",
                         headers={"Cache-Control": "no-cache"})
 
-    _FALLBACK_DIRS = [
-        MODELS_DIR / "barnacle_seg_v3",
-        MODELS_DIR / "barnacle_seg_v3b",
-    ]
-    path = next((d / filename for d in _FALLBACK_DIRS if (d / filename).exists()), None)
+    path = next((d / filename for d in _all_run_dirs() if (d / filename).exists()), None)
     if path is None:
         raise HTTPException(status_code=404, detail=f"{filename} not yet generated")
     media = "image/png" if filename.endswith(".png") else "image/jpeg"
@@ -755,10 +778,7 @@ def get_artifact(filename: str):
 @router.get("/artifacts")
 def list_artifacts():
     """Return which artifact files are currently available."""
-    _FALLBACK_DIRS = [
-        MODELS_DIR / "barnacle_seg_v3",
-        MODELS_DIR / "barnacle_seg_v3b",
-    ]
+    _FALLBACK_DIRS = _all_run_dirs()
     _TILE_GENERATED = {"train_batch0.jpg", "train_batch1.jpg", "train_batch2.jpg", "labels.jpg"}
     # Individual PNGs folded into composite cards (confusion_matrices.jpg / metric_curves.jpg)
     _DIAGNOSTIC_PNGS = {
@@ -797,8 +817,9 @@ def list_artifacts():
 
 @router.get("/epoch-plot.svg")
 def epoch_plot():
-    results_csv = MODELS_DIR / "barnacle_seg_v3" / "results.csv"
-    if not results_csv.exists():
+    _run_dirs = _all_run_dirs()
+    results_csv = next((d / "results.csv" for d in _run_dirs if (d / "results.csv").exists()), None)
+    if results_csv is None:
         raise HTTPException(status_code=404, detail="No training results yet")
 
     rows = []

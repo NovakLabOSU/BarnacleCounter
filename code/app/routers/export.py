@@ -3,9 +3,7 @@ import csv
 import io
 import json
 import math
-import random
 import zipfile
-from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -16,12 +14,16 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 
+from sqlalchemy import or_
+
 from code.data.database import Annotation, Image, PlateGeometry, Species, SessionLocal, get_db
+from code.app.routers.utils import load_conf_threshold as _load_conf_threshold
 
 ROOT = Path(__file__).parent.parent.parent.parent
 IMAGES_DIR = ROOT / "images"
 EXPORTS_DIR = ROOT / "exports"
 EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+
 
 router = APIRouter()
 
@@ -36,11 +38,13 @@ def export_per_barnacle(
     status: Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
-    q = db.query(Annotation).join(Image, Annotation.image_id == Image.id)
+    conf_thresh = _load_conf_threshold()
+    q = db.query(Annotation).join(Image, Annotation.image_id == Image.id).filter(Annotation.flagged == False)
     if treatment:
         q = q.filter(Image.placement == treatment)
     if status:
         q = q.filter(Image.review_status == status)
+    q = q.filter(or_(Annotation.confidence == None, Annotation.confidence >= conf_thresh))
     anns = q.all()
 
     buf = io.StringIO()
@@ -89,6 +93,7 @@ def export_summary(
     if status:
         q = q.filter(Image.review_status == status)
     images = q.order_by(Image.filename).all()
+    conf_thresh = _load_conf_threshold()
 
     species_rows = db.query(Species).filter(
         Species.active == True, Species.is_undifferentiated == False,
@@ -109,7 +114,9 @@ def export_summary(
     writer.writerow(header)
 
     for img in images:
-        anns = db.query(Annotation).filter_by(image_id=img.id, flagged=False).all()
+        anns = db.query(Annotation).filter_by(image_id=img.id, flagged=False).filter(
+            or_(Annotation.confidence == None, Annotation.confidence >= conf_thresh)
+        ).all()
         geom = db.query(PlateGeometry).filter_by(image_id=img.id).first()
 
         total = len(anns)
@@ -166,7 +173,10 @@ def export_annotated_image(
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Image file not on disk")
 
-    anns = db.query(Annotation).filter_by(image_id=image_id, flagged=False).all()
+    conf_thresh = _load_conf_threshold()
+    anns = db.query(Annotation).filter_by(image_id=image_id, flagged=False).filter(
+        or_(Annotation.confidence == None, Annotation.confidence >= conf_thresh)
+    ).all()
     species_rows = db.query(Species).filter(Species.active == True).all()
     color_map = {sp.id: _hex_to_bgr(sp.display_color_hex) for sp in species_rows}
     uncertain_color = (0, 165, 255)  # orange
@@ -204,6 +214,7 @@ def export_annotated_image(
 def export_annotated_zip(
     treatment: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
+    scale: float = Query(0.5, ge=0.1, le=1.0),
     db: Session = Depends(get_db),
 ):
     q = db.query(Image)
@@ -212,6 +223,10 @@ def export_annotated_zip(
     if status:
         q = q.filter(Image.review_status == status)
     images = q.all()
+    conf_thresh = _load_conf_threshold()
+    species_rows = db.query(Species).filter(Species.active == True).all()
+    color_map = {sp.id: _hex_to_bgr(sp.display_color_hex) for sp in species_rows}
+    uncertain_color = (0, 165, 255)
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -222,10 +237,9 @@ def export_annotated_zip(
             img_bgr = cv2.imread(str(img_path))
             if img_bgr is None:
                 continue
-            anns = db.query(Annotation).filter_by(image_id=img_rec.id, flagged=False).all()
-            species_rows = db.query(Species).filter(Species.active == True).all()
-            color_map = {sp.id: _hex_to_bgr(sp.display_color_hex) for sp in species_rows}
-            uncertain_color = (0, 165, 255)
+            anns = db.query(Annotation).filter_by(image_id=img_rec.id, flagged=False).filter(
+                or_(Annotation.confidence == None, Annotation.confidence >= conf_thresh)
+            ).all()
             overlay = img_bgr.copy()
             for ann in anns:
                 if ann.mask_polygon_json:
@@ -234,8 +248,8 @@ def export_annotated_zip(
                     cv2.fillPoly(overlay, [pts], color)
             vis = cv2.addWeighted(overlay, 0.4, img_bgr, 0.6, 0)
             h, w = vis.shape[:2]
-            out = cv2.resize(vis, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
-            _, png_buf = cv2.imencode(".png", out)
+            vis = cv2.resize(vis, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+            _, png_buf = cv2.imencode(".png", vis)
             stem = Path(img_rec.filename).stem
             zf.writestr(f"{stem}_annotated.png", png_buf.tobytes())
 
@@ -245,110 +259,6 @@ def export_annotated_zip(
         buf,
         media_type="application/zip",
         headers={"Content-Disposition": f"attachment; filename=annotated_images_{ts}.zip"},
-    )
-
-
-# ---------------------------------------------------------------------------
-# Stratified subsample CSV
-# ---------------------------------------------------------------------------
-
-@router.get("/subsample.csv")
-def export_subsample(
-    fraction: float = Query(0.3, ge=0.1, le=1.0),
-    treatment: Optional[str] = Query(None),
-    status: Optional[str] = Query(None),
-    db: Session = Depends(get_db),
-):
-    """Return a reproducible stratified random sample of the summary data.
-
-    Stratification is by placement × treatment_code × quality_flag.
-    Within each stratum, ceil(fraction × n) images are sampled (minimum 1).
-    Seed is fixed at 42 for reproducibility.
-    """
-    q = db.query(Image)
-    if treatment:
-        q = q.filter(Image.placement == treatment)
-    if status:
-        q = q.filter(Image.review_status == status)
-    images = q.order_by(Image.filename).all()
-
-    # Group into strata
-    strata: dict[str, list] = defaultdict(list)
-    for img in images:
-        placement = img.placement or "unknown"
-        trt = str(img.treatment_code) if img.treatment_code is not None else "unknown"
-        qf = "true" if img.quality_flag else "false"
-        key = f"placement={placement},treatment={trt},algae={qf}"
-        strata[key].append(img)
-
-    # Sample within each stratum using a fixed seed
-    rng = random.Random(42)
-    sampled_rows: list[tuple] = []  # (img, stratum_key)
-    for key in sorted(strata.keys()):
-        imgs = strata[key]
-        n = max(1, math.ceil(len(imgs) * fraction))
-        n = min(n, len(imgs))
-        for img in rng.sample(imgs, n):
-            sampled_rows.append((img, key))
-
-    sampled_rows.sort(key=lambda t: t[0].filename)
-
-    species_rows = db.query(Species).filter(
-        Species.active == True, Species.is_undifferentiated == False,
-    ).all()
-
-    buf = io.StringIO()
-    writer = csv.writer(buf)
-    header = [
-        "stratum",
-        "plate_id", "trial", "site_letter", "treatment_code", "plate_num", "placement",
-        "capture_date", "review_status", "quality_flag",
-        "total_count", "uncertain_count",
-        "plate_area_mm2", "washer_area_mm2", "effective_area_mm2",
-        "px_per_mm",
-    ]
-    for sp in species_rows:
-        header += [
-            f"{sp.name}_count", f"{sp.name}_density_per_cm2",
-            f"{sp.name}_mean_area_mm2", f"{sp.name}_mean_diameter_mm",
-        ]
-    writer.writerow(header)
-
-    for img, stratum_key in sampled_rows:
-        anns = db.query(Annotation).filter_by(image_id=img.id, flagged=False).all()
-        geom = db.query(PlateGeometry).filter_by(image_id=img.id).first()
-
-        total = len(anns)
-        uncertain = sum(1 for a in anns if a.species_uncertain)
-        eff_area_mm2 = geom.effective_area_mm2 if geom else None
-
-        row = [
-            stratum_key,
-            img.plate_id, img.trial, img.site_letter, img.treatment_code, img.plate_num, img.placement,
-            img.capture_date.isoformat() if img.capture_date else "",
-            img.review_status, img.quality_flag or False,
-            total, uncertain,
-            geom.plate_area_mm2 if geom else None,
-            geom.washer_area_mm2 if geom else None,
-            eff_area_mm2,
-            geom.px_per_mm if geom else None,
-        ]
-
-        for sp in species_rows:
-            sp_anns = [a for a in anns if a.species_id == sp.id]
-            count = len(sp_anns)
-            density = (count / (eff_area_mm2 / 100)) if eff_area_mm2 else None
-            areas = [a.area_mm2 for a in sp_anns if a.area_mm2]
-            mean_area = sum(areas) / len(areas) if areas else None
-            mean_diam = (2 * math.sqrt(mean_area / math.pi)) if mean_area else None
-            row += [count, density, mean_area, mean_diam]
-
-        writer.writerow(row)
-
-    return Response(
-        content=buf.getvalue().encode(),
-        media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=barnacles_subsample.csv"},
     )
 
 

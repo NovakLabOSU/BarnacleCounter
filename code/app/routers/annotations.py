@@ -117,6 +117,8 @@ def browse_annotations(
     sort: str = "uncertain_first",   # uncertain_first | confidence_asc | id_desc
     limit: int = 100,
     offset: int = 0,
+    min_confidence: Optional[float] = None,
+    max_confidence: Optional[float] = None,
     db: Session = Depends(get_db),
 ):
     q = db.query(Annotation, Image.plate_id, Image.filename).join(
@@ -133,6 +135,10 @@ def browse_annotations(
         q = q.filter(Annotation.reviewer_confirmed == confirmed)
     if source is not None:
         q = q.filter(Annotation.source == source)
+    if min_confidence is not None:
+        q = q.filter(Annotation.confidence >= min_confidence)
+    if max_confidence is not None:
+        q = q.filter(Annotation.confidence < max_confidence)
 
     if sort == "confidence_asc":
         q = q.order_by(Annotation.confidence.is_(None).asc(), Annotation.confidence.asc())
