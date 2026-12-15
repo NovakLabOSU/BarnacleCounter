@@ -63,9 +63,8 @@ __pycache__/
 .pytest_cache/
 
 # BarnacleCounter runtime data (researcher data — not code)
-data/barnacle_counter.db
-data/pre_restore_snapshot.db
-data/settings.json
+# data/barnacle_counter.db — tracked via Git LFS
+# data/settings.json — shared project configuration
 
 # Large foundation / experimental models (not tracked in git)
 models/sam2/
@@ -111,7 +110,6 @@ data/maskrcnn_coco/
 data/label_diagnostics_v2/
 data/species_classifier_diagnostics/
 data/dot_colour_audit.csv
-data/*.db
 data/*.db-shm
 data/*.db-wal
 

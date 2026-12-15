@@ -1,0 +1,101 @@
+{
+  "app_version": "0.1.0",
+  "plate": {
+    "width_mm": null,
+    "height_mm": null,
+    "washer_diameter_mm": null,
+    "edge_exclusion_margin_mm": 0
+  },
+  "detection": {
+    "min_barnacle_area_mm2": 0.5,
+    "max_barnacle_area_mm2": 50,
+    "circularity_threshold": 0.6,
+    "confidence_threshold": 0.15,
+    "species_uncertain_threshold": 0.5,
+    "yolo_iou_threshold": 0.3,
+    "max_det": 1500,
+    "low_res_mode": false
+  },
+  "active_learning": {
+    "min_reviewed_images_to_retrain": 10,
+    "min_reviewed_images": 10
+  },
+  "species_classifier": {
+    "species_classifier_path": "models/species_classifier/best_crop48px.pth"
+  },
+  "species": [
+    {
+      "id": 1,
+      "name": "Barnacle spp.",
+      "dot_color_hsv": {
+        "h_min": 0,
+        "h_max": 10,
+        "s_min": 100,
+        "s_max": 255,
+        "v_min": 100,
+        "v_max": 255
+      },
+      "dot_color_hsv_wrap": {
+        "h_min": 170,
+        "h_max": 180,
+        "s_min": 100,
+        "s_max": 255,
+        "v_min": 100,
+        "v_max": 255
+      },
+      "display_color_hex": "#0072B2",
+      "active": true,
+      "is_undifferentiated": false
+    },
+    {
+      "id": 2,
+      "name": "Species2",
+      "dot_color_hsv": {
+        "h_min": 40,
+        "h_max": 90,
+        "s_min": 80,
+        "s_max": 255,
+        "v_min": 60,
+        "v_max": 255
+      },
+      "dot_color_hsv_wrap": null,
+      "display_color_hex": "#E69F00",
+      "active": false,
+      "is_undifferentiated": false
+    },
+    {
+      "id": 3,
+      "name": "Dead shell",
+      "dot_color_hsv": null,
+      "dot_color_hsv_wrap": null,
+      "display_color_hex": "#999999",
+      "active": false,
+      "is_undifferentiated": false
+    },
+    {
+      "id": 4,
+      "name": "Cyprid",
+      "dot_color_hsv": null,
+      "dot_color_hsv_wrap": null,
+      "display_color_hex": "#CC79A7",
+      "active": false,
+      "is_undifferentiated": false
+    },
+    {
+      "id": 0,
+      "name": "Undifferentiated",
+      "dot_color_hsv": {
+        "h_min": 0,
+        "h_max": 180,
+        "s_min": 0,
+        "s_max": 255,
+        "v_min": 0,
+        "v_max": 100
+      },
+      "dot_color_hsv_wrap": null,
+      "display_color_hex": "#444444",
+      "active": false,
+      "is_undifferentiated": true
+    }
+  ]
+}
