@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """
 BarnacleCounter setup script.
-Run once after cloning: python3 scripts/setup.py
+Run once after cloning:
+    macOS/Linux:  python3 scripts/setup.py
+    Windows:      py -3.13 scripts/setup.py
 """
 import platform
 import subprocess
@@ -11,8 +13,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
 VENV = ROOT / ".venv"
-PIP = VENV / "bin" / "pip"
-PYTHON = VENV / "bin" / "python"
+# A virtual environment keeps its programs in .venv/bin on macOS/Linux
+# and in .venv\Scripts (as .exe files) on Windows.
+IS_WINDOWS = platform.system() == "Windows"
+VENV_BIN = VENV / ("Scripts" if IS_WINDOWS else "bin")
+PYTHON = VENV_BIN / ("python.exe" if IS_WINDOWS else "python")
+PIP = VENV_BIN / ("pip.exe" if IS_WINDOWS else "pip")
 MODELS_SAM2 = ROOT / "models" / "sam2"
 
 SAM2_WEIGHTS = {
@@ -99,8 +105,15 @@ def _progress(block, block_size, total):
 def main():
     print("\n=== BarnacleCounter Setup ===\n")
 
-    if sys.version_info < (3, 11):
-        print("ERROR: Python 3.11+ required.")
+    if sys.version_info < (3, 12):
+        print("ERROR: Python 3.12, 3.13 or 3.14 required.")
+        sys.exit(1)
+    if sys.version_info >= (3, 15):
+        # Some dependencies (e.g. pycocotools, and scikit-image via easyocr)
+        # don't publish Python 3.15 builds yet, so pip tries to compile them.
+        print("ERROR: Python 3.15+ is not supported yet; use 3.12, 3.13 or 3.14.")
+        print("  Windows:  py -3.13 scripts/setup.py")
+        print("  (Delete any .venv folder made with the newer Python first.)")
         sys.exit(1)
 
     if not VENV.exists():
@@ -130,11 +143,17 @@ def main():
     download_sam2_weights(sam2_variant)
 
     print("\nInitialising database...")
-    run([PYTHON, "-m", "alembic", "upgrade", "head"], cwd=ROOT)
+    # No Alembic config ships with the repo; create any missing tables directly
+    # (existing tables and data are left alone). The app does the same on start.
+    run([PYTHON, "-c", "from code.data.database import init_db; init_db()"], cwd=ROOT)
 
     print("\n✓ Setup complete. Start the app with:\n")
-    print("    source .venv/bin/activate")
-    print("    python3 scripts/download_assets.py")
+    if IS_WINDOWS:
+        print(r"    .venv\Scripts\Activate.ps1")
+        print("    python scripts/download_assets.py")
+    else:
+        print("    source .venv/bin/activate")
+        print("    python3 scripts/download_assets.py")
     print("    uvicorn code.app.main:app --reload\n")
 
 
