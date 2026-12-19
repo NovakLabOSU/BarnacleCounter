@@ -11,7 +11,7 @@ A locally-hosted web app for automatically detecting, counting, and measuring ba
 
 ## Requirements
 
-- Python 3.12, 3.13 or 3.14 (3.13 recommended). Python 3.15 is not supported yet, because some dependencies don't publish 3.15 builds
+- Python 3.12+; tested on 3.12 to 3.14 (3.13 recommended). On Python 3.15 the install may fail for now, because some dependencies don't publish 3.15 builds yet
 - Git with [Git LFS](https://git-lfs.com) installed before cloning. Clone the repository rather than downloading the ZIP from GitHub: the ZIP contains small placeholder files instead of the model weights and database
 - PyTorch with hardware acceleration: Apple Silicon MPS or NVIDIA CUDA GPU recommended; CPU-only is supported but slow
 - 16 GB RAM minimum; 20 GB free disk space (images + model weights + annotated exports)

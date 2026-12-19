@@ -106,15 +106,16 @@ def main():
     print("\n=== BarnacleCounter Setup ===\n")
 
     if sys.version_info < (3, 12):
-        print("ERROR: Python 3.12, 3.13 or 3.14 required.")
+        print("ERROR: Python 3.12+ required.")
         sys.exit(1)
     if sys.version_info >= (3, 15):
-        # Some dependencies (e.g. pycocotools, and scikit-image via easyocr)
-        # don't publish Python 3.15 builds yet, so pip tries to compile them.
-        print("ERROR: Python 3.15+ is not supported yet; use 3.12, 3.13 or 3.14.")
-        print("  Windows:  py -3.13 scripts/setup.py")
-        print("  (Delete any .venv folder made with the newer Python first.)")
-        sys.exit(1)
+        # As of Dec 2026, pycocotools, and scikit-image and pyclipper (via
+        # easyocr), don't publish Python 3.15 builds, so pip tries to compile
+        # them, which usually fails without a C compiler (e.g. on Windows).
+        print("WARNING: BarnacleCounter is tested on Python 3.12-3.14.")
+        print("  On newer Python, some dependencies may need compiling and the")
+        print("  install can fail. If it does, delete the .venv folder and rerun")
+        print("  with an older Python, e.g. on Windows:  py -3.13 scripts/setup.py\n")
 
     if not VENV.exists():
         print("Creating virtual environment...")
