@@ -11,7 +11,8 @@ A locally-hosted web app for automatically detecting, counting, and measuring ba
 
 ## Requirements
 
-- Python 3.12+
+- Python 3.12+; tested on 3.12 to 3.14 (3.13 recommended). On Python 3.15 the install may fail for now, because some dependencies don't publish 3.15 builds yet
+- Git with [Git LFS](https://git-lfs.com) installed before cloning. Clone the repository rather than downloading the ZIP from GitHub: the ZIP contains small placeholder files instead of the model weights and database
 - PyTorch with hardware acceleration: Apple Silicon MPS or NVIDIA CUDA GPU recommended; CPU-only is supported but slow
 - 16 GB RAM minimum; 20 GB free disk space (images + model weights + annotated exports)
 - Note: YOLOv8-seg (Ultralytics) is AGPL-3.0 licensed; copyleft requirements apply for any public distribution
@@ -32,6 +33,18 @@ python3 scripts/download_assets.py
 # 4. Launch the server
 uvicorn code.app.main:app --reload
 ```
+
+On Windows (PowerShell), use the `py` launcher to pick a supported Python version, and the Windows activation script:
+
+```powershell
+py -3.13 scripts/setup.py
+.venv\Scripts\Activate.ps1
+git lfs pull
+python scripts/download_assets.py
+uvicorn code.app.main:app --reload
+```
+
+If you ran setup with an unsupported Python version first, delete the `.venv` folder before running it again.
 
 Models are pulled from <https://huggingface.co/marknovak/barnacle-counter> and data from <https://huggingface.co/datasets/marknovak/barnacle-counter-data>.
 
@@ -86,7 +99,7 @@ BarnacleCounter/
 │   └── sam2/                # SAM2 checkpoint
 ├── data/
 │   ├── settings.json        # App configuration (plate dimensions, thresholds, species)
-│   └── barnacle_counter.db  # SQLite database (SQLAlchemy + Alembic)
+│   └── barnacle_counter.db  # SQLite database (SQLAlchemy)
 ├── exports/         # Generated CSV and ZIP exports
 ├── scripts/         # setup.py, training helpers, evaluation scripts
 ├── docs/            # MkDocs documentation source

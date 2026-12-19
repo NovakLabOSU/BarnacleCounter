@@ -1,5 +1,5 @@
 # BarnacleCounter dependencies
-# Python 3.12+ required; install torch separately via scripts/setup.py (hardware-specific)
+# Python 3.12+ required, tested on 3.12-3.14; install torch separately via scripts/setup.py (hardware-specific)
 
 # Web framework
 fastapi>=0.115

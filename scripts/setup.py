@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """
 BarnacleCounter setup script.
-Run once after cloning: python3 scripts/setup.py
+Run once after cloning:
+    macOS/Linux:  python3 scripts/setup.py
+    Windows:      py -3.13 scripts/setup.py
 """
 import platform
 import subprocess
@@ -11,8 +13,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
 VENV = ROOT / ".venv"
-PIP = VENV / "bin" / "pip"
-PYTHON = VENV / "bin" / "python"
+# A virtual environment keeps its programs in .venv/bin on macOS/Linux
+# and in .venv\Scripts (as .exe files) on Windows.
+IS_WINDOWS = platform.system() == "Windows"
+VENV_BIN = VENV / ("Scripts" if IS_WINDOWS else "bin")
+PYTHON = VENV_BIN / ("python.exe" if IS_WINDOWS else "python")
+PIP = VENV_BIN / ("pip.exe" if IS_WINDOWS else "pip")
 MODELS_SAM2 = ROOT / "models" / "sam2"
 
 SAM2_WEIGHTS = {
@@ -99,9 +105,17 @@ def _progress(block, block_size, total):
 def main():
     print("\n=== BarnacleCounter Setup ===\n")
 
-    if sys.version_info < (3, 11):
-        print("ERROR: Python 3.11+ required.")
+    if sys.version_info < (3, 12):
+        print("ERROR: Python 3.12+ required.")
         sys.exit(1)
+    if sys.version_info >= (3, 15):
+        # As of Dec 2026, pycocotools, and scikit-image and pyclipper (via
+        # easyocr), don't publish Python 3.15 builds, so pip tries to compile
+        # them, which usually fails without a C compiler (e.g. on Windows).
+        print("WARNING: BarnacleCounter is tested on Python 3.12-3.14.")
+        print("  On newer Python, some dependencies may need compiling and the")
+        print("  install can fail. If it does, delete the .venv folder and rerun")
+        print("  with an older Python, e.g. on Windows:  py -3.13 scripts/setup.py\n")
 
     if not VENV.exists():
         print("Creating virtual environment...")
@@ -130,11 +144,17 @@ def main():
     download_sam2_weights(sam2_variant)
 
     print("\nInitialising database...")
-    run([PYTHON, "-m", "alembic", "upgrade", "head"], cwd=ROOT)
+    # No Alembic config ships with the repo; create any missing tables directly
+    # (existing tables and data are left alone). The app does the same on start.
+    run([PYTHON, "-c", "from code.data.database import init_db; init_db()"], cwd=ROOT)
 
     print("\n✓ Setup complete. Start the app with:\n")
-    print("    source .venv/bin/activate")
-    print("    python3 scripts/download_assets.py")
+    if IS_WINDOWS:
+        print(r"    .venv\Scripts\Activate.ps1")
+        print("    python scripts/download_assets.py")
+    else:
+        print("    source .venv/bin/activate")
+        print("    python3 scripts/download_assets.py")
     print("    uvicorn code.app.main:app --reload\n")
 
 
